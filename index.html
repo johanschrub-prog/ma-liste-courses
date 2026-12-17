@@ -11,6 +11,7 @@
   <style>
     body { -webkit-tap-highlight-color: transparent; }
     .tab-active { color: #10b981; border-top: 2px solid #10b981; }
+    .icon-btn-active { border-color: #10b981; background-color: rgba(16, 185, 129, 0.2); transform: scale(1.08); }
   </style>
 </head>
 <body class="bg-gray-900 text-gray-100 min-h-screen pb-24 font-sans">
@@ -102,10 +103,20 @@
             <button type="button" onclick="openScanner(true)" class="bg-gray-700 px-3 rounded-xl text-sm">📷</button>
           </div>
         </div>
+
+        <!-- Sélecteur d'icônes -->
+        <div>
+          <label class="text-xs text-gray-400 block mb-1.5">Icône (utilisée si pas de photo)</label>
+          <div id="iconPicker" class="grid grid-cols-8 gap-1.5 bg-gray-900 p-2 rounded-xl border border-gray-700 max-h-32 overflow-y-auto"></div>
+        </div>
+
         <div>
           <label class="text-xs text-gray-400">Photo du produit</label>
-          <input id="prodPhotoInput" type="file" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)"
-            class="w-full text-xs text-gray-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-gray-700 file:text-white">
+          <div class="flex items-center gap-2 mt-1">
+            <input id="prodPhotoInput" type="file" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)"
+              class="flex-1 text-xs text-gray-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-gray-700 file:text-white">
+            <button type="button" id="btnRemovePhoto" onclick="removePhoto()" class="hidden text-xs text-red-400 bg-gray-900 px-2.5 py-2 rounded-xl border border-gray-700">Retirer</button>
+          </div>
           <img id="prodPhotoPreview" class="mt-2 h-24 w-24 object-cover rounded-xl hidden border border-gray-600">
         </div>
       </div>
@@ -130,6 +141,16 @@
   </div>
 
   <script>
+    // --- ICÔNES PROPOSÉES ---
+    const PRESET_ICONS = [
+      '🛍️', '🍎', '🍌', '🍊', '🍓', '🍇', '🍅', '🥕',
+      '🥦', '🥔', '🧅', '🥗', '🍞', '🥖', '🥐', '🥚',
+      '🥛', '🧀', '🧈', '🥩', '🍗', '🐟', '🍤', '🍝',
+      '🍚', '🥫', '🍕', '🍔', '❄️', '🍦', '🍪', '🍫',
+      '☕', '🍵', '🧃', '🥤', '💧', '🍷', '🍺', '🧼',
+      '🧴', '🧻', '🧽', '🧹', '🐾', '👶', '💊', '🌿'
+    ];
+
     // --- DONNÉES INITIALES ---
     let aisles = JSON.parse(localStorage.getItem('courses_aisles')) || [
       { id: 'a1', name: 'Fruits & Légumes', order: 0 },
@@ -143,11 +164,28 @@
     let html5QrcodeScanner = null;
     let scanningForForm = false;
     let currentPhotoBase64 = '';
+    let selectedIcon = '🛍️';
 
     function saveData() {
       localStorage.setItem('courses_aisles', JSON.stringify(aisles));
       localStorage.setItem('courses_products', JSON.stringify(products));
       localStorage.setItem('courses_list', JSON.stringify(shoppingList));
+    }
+
+    // --- SÉLECTEUR D'ICÔNES ---
+    function renderIconPicker() {
+      const container = document.getElementById('iconPicker');
+      container.innerHTML = PRESET_ICONS.map(icon => `
+        <button type="button" onclick="selectIcon('${icon}')"
+          class="text-xl p-1.5 rounded-lg border border-transparent hover:bg-gray-800 transition flex items-center justify-center ${selectedIcon === icon ? 'icon-btn-active' : ''}">
+          ${icon}
+        </button>
+      `).join('');
+    }
+
+    function selectIcon(icon) {
+      selectedIcon = icon;
+      renderIconPicker();
     }
 
     // --- NAVIGATION ---
@@ -226,8 +264,11 @@
       select.innerHTML = aisles.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
 
       currentPhotoBase64 = '';
+      selectedIcon = '🛍️';
       const preview = document.getElementById('prodPhotoPreview');
+      const btnRemovePhoto = document.getElementById('btnRemovePhoto');
       preview.classList.add('hidden');
+      btnRemovePhoto.classList.add('hidden');
       document.getElementById('prodPhotoInput').value = '';
 
       if (productId) {
@@ -239,10 +280,12 @@
         document.getElementById('prodPack').value = p.pack || '';
         document.getElementById('prodAisle').value = p.aisleId || (aisles[0]?.id || '');
         document.getElementById('prodBarcode').value = p.barcode || '';
+        selectedIcon = p.icon || '🛍️';
         if (p.photo) {
           currentPhotoBase64 = p.photo;
           preview.src = p.photo;
           preview.classList.remove('hidden');
+          btnRemovePhoto.classList.remove('hidden');
         }
         document.getElementById('btnDeleteProd').classList.remove('hidden');
       } else {
@@ -254,6 +297,7 @@
         document.getElementById('prodBarcode').value = prefillBarcode;
         document.getElementById('btnDeleteProd').classList.add('hidden');
       }
+      renderIconPicker();
       document.getElementById('productModal').classList.remove('hidden');
     }
 
@@ -261,12 +305,18 @@
       document.getElementById('productModal').classList.add('hidden');
     }
 
+    function removePhoto() {
+      currentPhotoBase64 = '';
+      document.getElementById('prodPhotoInput').value = '';
+      document.getElementById('prodPhotoPreview').classList.add('hidden');
+      document.getElementById('btnRemovePhoto').classList.add('hidden');
+    }
+
     function handlePhotoUpload(e) {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = function(evt) {
-        // Compression légère via Canvas pour économiser le localStorage
         const img = new Image();
         img.onload = function() {
           const canvas = document.createElement('canvas');
@@ -280,6 +330,7 @@
           const preview = document.getElementById('prodPhotoPreview');
           preview.src = currentPhotoBase64;
           preview.classList.remove('hidden');
+          document.getElementById('btnRemovePhoto').classList.remove('hidden');
         };
         img.src = evt.target.result;
       };
@@ -298,6 +349,7 @@
         pack: document.getElementById('prodPack').value.trim(),
         aisleId: document.getElementById('prodAisle').value,
         barcode: document.getElementById('prodBarcode').value.trim(),
+        icon: selectedIcon,
         photo: currentPhotoBase64
       };
 
@@ -306,7 +358,7 @@
         products[idx] = data;
       } else {
         products.push(data);
-        addToList(data.id); // Ajoute directement à la liste à la création
+        changeQty(data.id, 1);
       }
       saveData();
       closeProductModal();
@@ -325,13 +377,27 @@
       renderCatalog();
     }
 
-    // --- LISTE DE COURSES ---
-    function addToList(productId) {
-      const existing = shoppingList.find(i => i.productId === productId);
-      if (existing) { existing.checked = false; }
-      else { shoppingList.push({ productId, qty: 1, checked: false }); }
+    // --- GESTION DES QUANTITÉS & LISTE ---
+    function changeQty(productId, delta) {
+      const idx = shoppingList.findIndex(i => i.productId === productId);
+      if (idx === -1) {
+        if (delta > 0) {
+          shoppingList.push({ productId, qty: delta, checked: false });
+        }
+      } else {
+        shoppingList[idx].qty = (shoppingList[idx].qty || 1) + delta;
+        shoppingList[idx].checked = false;
+        if (shoppingList[idx].qty <= 0) {
+          shoppingList.splice(idx, 1);
+        }
+      }
       saveData();
       renderList();
+      renderCatalog();
+    }
+
+    function addToList(productId) {
+      changeQty(productId, 1);
     }
 
     function toggleCheck(productId) {
@@ -343,6 +409,7 @@
       shoppingList = shoppingList.filter(i => i.productId !== productId);
       saveData();
       renderList();
+      renderCatalog();
     }
 
     function renderList() {
@@ -368,20 +435,35 @@
             <div class="grid grid-cols-2 gap-2.5">
               ${items.map(({ item, product }) => `
                 <div onclick="toggleCheck('${product.id}')"
-                  class="relative rounded-2xl p-3 border transition cursor-pointer flex flex-col justify-between min-h-[100px]
+                  class="relative rounded-2xl p-3 border transition cursor-pointer flex flex-col justify-between min-h-[115px]
                   ${item.checked ? 'bg-gray-800/40 border-gray-800 opacity-50' : 'bg-gray-800 border-gray-700 hover:border-emerald-500'}">
-                  <div class="flex justify-between items-start gap-2">
-                    <span class="font-semibold text-sm ${item.checked ? 'line-through' : ''}">${product.name}</span>
+                  <div class="flex justify-between items-start gap-1">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-semibold text-sm truncate ${item.checked ? 'line-through' : ''}">${product.name}</span>
+                      </div>
+                      <span class="inline-block mt-0.5 text-xs font-bold bg-emerald-600/20 text-emerald-400 px-1.5 py-0.5 rounded-md">x${item.qty || 1}</span>
+                    </div>
                     <button onclick="event.stopPropagation(); openProductModal('${product.id}')" class="text-gray-400 text-xs p-1">✏️</button>
                   </div>
                   <div class="flex items-end justify-between mt-2">
                     <div class="text-xs text-gray-400">
-                      ${product.pack ? `<div>${product.pack}</div>` : ''}
-                      ${product.price ? `<div class="text-emerald-400 font-medium">${product.price.toFixed(2)} €</div>` : ''}
+                      ${product.pack ? `<div class="truncate max-w-[85px]">${product.pack}</div>` : ''}
+                      ${product.price ? `<div class="text-emerald-400 font-medium">${(product.price * (item.qty || 1)).toFixed(2)} €</div>` : ''}
                     </div>
-                    ${product.photo ? `<img src="${product.photo}" class="w-10 h-10 rounded-lg object-cover border border-gray-700">` : ''}
+                    ${product.photo
+                      ? `<img src="${product.photo}" class="w-10 h-10 rounded-lg object-cover border border-gray-700">`
+                      : `<div class="w-10 h-10 rounded-lg bg-gray-900 border border-gray-700 flex items-center justify-center text-xl">${product.icon || '🛍️'}</div>`}
                   </div>
-                  ${item.checked ? `<button onclick="event.stopPropagation(); removeFromList('${product.id}')" class="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 text-xs">✕</button>` : ''}
+                  ${!item.checked ? `
+                    <div onclick="event.stopPropagation()" class="flex items-center justify-between mt-2 pt-2 border-t border-gray-700/60">
+                      <button onclick="changeQty('${product.id}', -1)" class="w-7 h-7 rounded-lg bg-gray-900 text-gray-300 font-bold text-sm flex items-center justify-center">−</button>
+                      <span class="text-xs font-bold text-white">${item.qty || 1}</span>
+                      <button onclick="changeQty('${product.id}', 1)" class="w-7 h-7 rounded-lg bg-emerald-600 text-white font-bold text-sm flex items-center justify-center">+</button>
+                    </div>
+                  ` : `
+                    <button onclick="event.stopPropagation(); removeFromList('${product.id}')" class="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 text-xs">✕</button>
+                  `}
                 </div>
               `).join('')}
             </div>
@@ -404,17 +486,28 @@
       }
 
       grid.innerHTML = filtered.map(p => {
-        const inList = shoppingList.some(i => i.productId === p.id);
+        const listItem = shoppingList.find(i => i.productId === p.id);
+        const qty = listItem ? (listItem.qty || 1) : 0;
         return `
-          <div class="bg-gray-800 border ${inList ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
-            <div onclick="addToList('${p.id}')" class="cursor-pointer">
-              ${p.photo ? `<img src="${p.photo}" class="w-full h-20 object-cover rounded-xl mb-2">` : `<div class="w-full h-20 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-2xl">🛍️</div>`}
+          <div class="bg-gray-800 border ${qty > 0 ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
+            <div onclick="changeQty('${p.id}', 1)" class="cursor-pointer">
+              ${p.photo
+                ? `<img src="${p.photo}" class="w-full h-20 object-cover rounded-xl mb-2">`
+                : `<div class="w-full h-20 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-4xl">${p.icon || '🛍️'}</div>`}
               <div class="font-medium text-sm truncate">${p.name}</div>
               <div class="text-xs text-gray-400 truncate">${p.pack || ''} ${p.price ? '· ' + p.price.toFixed(2) + '€' : ''}</div>
             </div>
-            <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-700">
-              <button onclick="openProductModal('${p.id}')" class="text-xs text-gray-400">Modifier</button>
-              <button onclick="addToList('${p.id}')" class="text-xs bg-emerald-600/20 text-emerald-400 px-2 py-1 rounded-lg">${inList ? 'Ajouté ✓' : '+ Liste'}</button>
+            <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-700 gap-1">
+              <button onclick="openProductModal('${p.id}')" class="text-xs text-gray-400 p-1">✏️</button>
+              ${qty > 0 ? `
+                <div class="flex items-center gap-1.5 bg-gray-900 rounded-lg p-0.5 border border-gray-700">
+                  <button onclick="changeQty('${p.id}', -1)" class="w-6 h-6 rounded bg-gray-800 text-white text-xs font-bold">−</button>
+                  <span class="text-xs font-bold text-emerald-400 min-w-[16px] text-center">${qty}</span>
+                  <button onclick="changeQty('${p.id}', 1)" class="w-6 h-6 rounded bg-emerald-600 text-white text-xs font-bold">+</button>
+                </div>
+              ` : `
+                <button onclick="changeQty('${p.id}', 1)" class="text-xs bg-emerald-600/20 text-emerald-400 px-2.5 py-1 rounded-lg font-medium">+ Liste</button>
+              `}
             </div>
           </div>
         `;
@@ -436,7 +529,7 @@
           } else {
             const existing = products.find(p => p.barcode === decodedText);
             if (existing) {
-              addToList(existing.id);
+              changeQty(existing.id, 1);
               alert(`"${existing.name}" ajouté à la liste !`);
             } else {
               openProductModal(null, decodedText);
