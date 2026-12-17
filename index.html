@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Mes Courses</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#10b981">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    .tab-active { color: #10b981; border-top: 2px solid #10b981; }
+  </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen pb-24 font-sans">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-4 py-3 flex justify-between items-center">
+    <h1 id="headerTitle" class="text-xl font-bold text-emerald-400">Liste de courses</h1>
+    <div class="flex gap-2">
+      <button onclick="openScanner()" class="bg-gray-800 hover:bg-gray-700 text-white p-2 rounded-xl flex items-center gap-1 text-sm border border-gray-700">
+        📷 Scan
+      </button>
+      <button onclick="openProductModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-medium text-sm">
+        + Produit
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="p-4 max-w-2xl mx-auto">
+    <!-- VUE 1 : LISTE DE COURSES -->
+    <section id="view-list" class="space-y-6"></section>
+
+    <!-- VUE 2 : CATALOGUE (Style Bring) -->
+    <section id="view-catalog" class="hidden space-y-4">
+      <input id="searchCatalog" type="text" placeholder="Rechercher un produit..." oninput="renderCatalog()"
+        class="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+      <div id="catalogGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- VUE 3 : RAYONS -->
+    <section id="view-aisles" class="hidden space-y-4">
+      <div class="flex gap-2">
+        <input id="newAisleName" type="text" placeholder="Nouveau rayon (ex: Surgelés)..."
+          class="flex-1 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+        <button onclick="addAisle()" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-3 rounded-xl font-medium">
+          Ajouter
+        </button>
+      </div>
+      <p class="text-xs text-gray-400">Utilise les flèches pour définir l'ordre de passage dans ton magasin.</p>
+      <div id="aislesList" class="space-y-2"></div>
+    </section>
+  </main>
+
+  <!-- Bottom Navigation -->
+  <nav class="fixed bottom-0 inset-x-0 bg-gray-900/95 backdrop-blur border-t border-gray-800 flex justify-around z-30">
+    <button onclick="switchTab('list')" id="tab-list" class="flex-1 py-3 flex flex-col items-center text-xs tab-active">
+      <span class="text-lg">🛒</span><span>Liste</span>
+    </button>
+    <button onclick="switchTab('catalog')" id="tab-catalog" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
+      <span class="text-lg">📦</span><span>Produits</span>
+    </button>
+    <button onclick="switchTab('aisles')" id="tab-aisles" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
+      <span class="text-lg">🗂️</span><span>Rayons</span>
+    </button>
+  </nav>
+
+  <!-- Modal Produit (Ajout / Modif) -->
+  <div id="productModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h2 id="modalTitle" class="text-lg font-bold">Nouveau produit</h2>
+        <button onclick="closeProductModal()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+
+      <input type="hidden" id="prodId">
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs text-gray-400">Nom du produit *</label>
+          <input id="prodName" type="text" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-xs text-gray-400">Prix (€)</label>
+            <input id="prodPrice" type="number" step="0.01" placeholder="2.50" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400">Emballage / Format</label>
+            <input id="prodPack" type="text" placeholder="Pack de 6, 500g..." class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Rayon</label>
+          <select id="prodAisle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Code-barres</label>
+          <div class="flex gap-2">
+            <input id="prodBarcode" type="text" class="flex-1 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+            <button type="button" onclick="openScanner(true)" class="bg-gray-700 px-3 rounded-xl text-sm">📷</button>
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Photo du produit</label>
+          <input id="prodPhotoInput" type="file" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)"
+            class="w-full text-xs text-gray-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-gray-700 file:text-white">
+          <img id="prodPhotoPreview" class="mt-2 h-24 w-24 object-cover rounded-xl hidden border border-gray-600">
+        </div>
+      </div>
+
+      <div class="flex gap-2 pt-2">
+        <button id="btnDeleteProd" onclick="deleteProduct()" class="hidden bg-red-600/20 text-red-400 border border-red-600/40 px-4 py-2 rounded-xl text-sm">Supprimer</button>
+        <button onclick="saveProduct()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Scanner -->
+  <div id="scannerModal" class="fixed inset-0 bg-black/90 z-50 hidden flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-gray-900 rounded-2xl p-4 space-y-4 border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold">Scanner un code-barres</h3>
+        <button onclick="closeScanner()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+      <div id="reader" class="w-full rounded-xl overflow-hidden bg-black"></div>
+      <p class="text-xs text-center text-gray-400">Pointe la caméra vers le code-barres du produit</p>
+    </div>
+  </div>
+
+  <script>
+    // --- DONNÉES INITIALES ---
+    let aisles = JSON.parse(localStorage.getItem('courses_aisles')) || [
+      { id: 'a1', name: 'Fruits & Légumes', order: 0 },
+      { id: 'a2', name: 'Épicerie', order: 1 },
+      { id: 'a3', name: 'Frais', order: 2 },
+      { id: 'a4', name: 'Surgelés', order: 3 }
+    ];
+    let products = JSON.parse(localStorage.getItem('courses_products')) || [];
+    let shoppingList = JSON.parse(localStorage.getItem('courses_list')) || []; // { productId, qty, checked }
+
+    let html5QrcodeScanner = null;
+    let scanningForForm = false;
+    let currentPhotoBase64 = '';
+
+    function saveData() {
+      localStorage.setItem('courses_aisles', JSON.stringify(aisles));
+      localStorage.setItem('courses_products', JSON.stringify(products));
+      localStorage.setItem('courses_list', JSON.stringify(shoppingList));
+    }
+
+    // --- NAVIGATION ---
+    function switchTab(tab) {
+      ['list', 'catalog', 'aisles'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`tab-${t}`);
+        btn.classList.toggle('tab-active', t === tab);
+        btn.classList.toggle('text-gray-400', t !== tab);
+      });
+      const titles = { list: 'Liste de courses', catalog: 'Catalogue', aisles: 'Rayons & Ordre' };
+      document.getElementById('headerTitle').innerText = titles[tab];
+      if (tab === 'list') renderList();
+      if (tab === 'catalog') renderCatalog();
+      if (tab === 'aisles') renderAisles();
+    }
+
+    // --- GESTION DES RAYONS ---
+    function renderAisles() {
+      aisles.sort((a, b) => a.order - b.order);
+      const container = document.getElementById('aislesList');
+      container.innerHTML = aisles.map((a, idx) => `
+        <div class="bg-gray-800 border border-gray-700 rounded-xl p-3 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-1">
+            <span class="text-xs bg-gray-900 text-emerald-400 px-2 py-1 rounded-lg font-mono">${idx + 1}</span>
+            <input type="text" value="${a.name}" onchange="renameAisle('${a.id}', this.value)"
+              class="bg-transparent text-white font-medium focus:outline-none focus:border-b border-emerald-500 flex-1">
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="moveAisle('${a.id}', -1)" class="p-2 bg-gray-700 rounded-lg text-xs" ${idx === 0 ? 'disabled opacity-30' : ''}>▲</button>
+            <button onclick="moveAisle('${a.id}', 1)" class="p-2 bg-gray-700 rounded-lg text-xs" ${idx === aisles.length - 1 ? 'disabled opacity-30' : ''}>▼</button>
+            <button onclick="deleteAisle('${a.id}')" class="p-2 text-red-400 text-xs">🗑️</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function addAisle() {
+      const input = document.getElementById('newAisleName');
+      const name = input.value.trim();
+      if (!name) return;
+      aisles.push({ id: 'a' + Date.now(), name, order: aisles.length });
+      input.value = '';
+      saveData();
+      renderAisles();
+    }
+
+    function renameAisle(id, newName) {
+      const a = aisles.find(x => x.id === id);
+      if (a && newName.trim()) { a.name = newName.trim(); saveData(); }
+    }
+
+    function moveAisle(id, dir) {
+      aisles.sort((a, b) => a.order - b.order);
+      const idx = aisles.findIndex(x => x.id === id);
+      const target = idx + dir;
+      if (target < 0 || target >= aisles.length) return;
+      [aisles[idx], aisles[target]] = [aisles[target], aisles[idx]];
+      aisles.forEach((a, i) => a.order = i);
+      saveData();
+      renderAisles();
+    }
+
+    function deleteAisle(id) {
+      if (!confirm('Supprimer ce rayon ?')) return;
+      aisles = aisles.filter(a => a.id !== id);
+      aisles.forEach((a, i) => a.order = i);
+      saveData();
+      renderAisles();
+    }
+
+    // --- GESTION DES PRODUITS ---
+    function openProductModal(productId = null, prefillBarcode = '') {
+      const select = document.getElementById('prodAisle');
+      aisles.sort((a, b) => a.order - b.order);
+      select.innerHTML = aisles.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+
+      currentPhotoBase64 = '';
+      const preview = document.getElementById('prodPhotoPreview');
+      preview.classList.add('hidden');
+      document.getElementById('prodPhotoInput').value = '';
+
+      if (productId) {
+        const p = products.find(x => x.id === productId);
+        document.getElementById('modalTitle').innerText = 'Modifier le produit';
+        document.getElementById('prodId').value = p.id;
+        document.getElementById('prodName').value = p.name;
+        document.getElementById('prodPrice').value = p.price || '';
+        document.getElementById('prodPack').value = p.pack || '';
+        document.getElementById('prodAisle').value = p.aisleId || (aisles[0]?.id || '');
+        document.getElementById('prodBarcode').value = p.barcode || '';
+        if (p.photo) {
+          currentPhotoBase64 = p.photo;
+          preview.src = p.photo;
+          preview.classList.remove('hidden');
+        }
+        document.getElementById('btnDeleteProd').classList.remove('hidden');
+      } else {
+        document.getElementById('modalTitle').innerText = 'Nouveau produit';
+        document.getElementById('prodId').value = '';
+        document.getElementById('prodName').value = '';
+        document.getElementById('prodPrice').value = '';
+        document.getElementById('prodPack').value = '';
+        document.getElementById('prodBarcode').value = prefillBarcode;
+        document.getElementById('btnDeleteProd').classList.add('hidden');
+      }
+      document.getElementById('productModal').classList.remove('hidden');
+    }
+
+    function closeProductModal() {
+      document.getElementById('productModal').classList.add('hidden');
+    }
+
+    function handlePhotoUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        // Compression légère via Canvas pour économiser le localStorage
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement('canvas');
+          const max = 400;
+          let w = img.width, h = img.height;
+          if (w > h && w > max) { h *= max / w; w = max; }
+          else if (h > max) { w *= max / h; h = max; }
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          currentPhotoBase64 = canvas.toDataURL('image/jpeg', 0.7);
+          const preview = document.getElementById('prodPhotoPreview');
+          preview.src = currentPhotoBase64;
+          preview.classList.remove('hidden');
+        };
+        img.src = evt.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function saveProduct() {
+      const id = document.getElementById('prodId').value;
+      const name = document.getElementById('prodName').value.trim();
+      if (!name) return alert('Le nom du produit est obligatoire.');
+
+      const data = {
+        id: id || 'p' + Date.now(),
+        name,
+        price: parseFloat(document.getElementById('prodPrice').value) || null,
+        pack: document.getElementById('prodPack').value.trim(),
+        aisleId: document.getElementById('prodAisle').value,
+        barcode: document.getElementById('prodBarcode').value.trim(),
+        photo: currentPhotoBase64
+      };
+
+      if (id) {
+        const idx = products.findIndex(p => p.id === id);
+        products[idx] = data;
+      } else {
+        products.push(data);
+        addToList(data.id); // Ajoute directement à la liste à la création
+      }
+      saveData();
+      closeProductModal();
+      renderList();
+      renderCatalog();
+    }
+
+    function deleteProduct() {
+      const id = document.getElementById('prodId').value;
+      if (!confirm('Supprimer définitivement ce produit ?')) return;
+      products = products.filter(p => p.id !== id);
+      shoppingList = shoppingList.filter(item => item.productId !== id);
+      saveData();
+      closeProductModal();
+      renderList();
+      renderCatalog();
+    }
+
+    // --- LISTE DE COURSES ---
+    function addToList(productId) {
+      const existing = shoppingList.find(i => i.productId === productId);
+      if (existing) { existing.checked = false; }
+      else { shoppingList.push({ productId, qty: 1, checked: false }); }
+      saveData();
+      renderList();
+    }
+
+    function toggleCheck(productId) {
+      const item = shoppingList.find(i => i.productId === productId);
+      if (item) { item.checked = !item.checked; saveData(); renderList(); }
+    }
+
+    function removeFromList(productId) {
+      shoppingList = shoppingList.filter(i => i.productId !== productId);
+      saveData();
+      renderList();
+    }
+
+    function renderList() {
+      const container = document.getElementById('view-list');
+      if (shoppingList.length === 0) {
+        container.innerHTML = `<div class="text-center text-gray-500 py-12">Ta liste est vide.<br>Ajoute un produit ou scanne un code-barres !</div>`;
+        return;
+      }
+
+      aisles.sort((a, b) => a.order - b.order);
+      let html = '';
+
+      aisles.forEach(aisle => {
+        const items = shoppingList
+          .map(item => ({ item, product: products.find(p => p.id === item.productId) }))
+          .filter(x => x.product && x.product.aisleId === aisle.id);
+
+        if (items.length === 0) return;
+
+        html += `
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">${aisle.name}</h3>
+            <div class="grid grid-cols-2 gap-2.5">
+              ${items.map(({ item, product }) => `
+                <div onclick="toggleCheck('${product.id}')"
+                  class="relative rounded-2xl p-3 border transition cursor-pointer flex flex-col justify-between min-h-[100px]
+                  ${item.checked ? 'bg-gray-800/40 border-gray-800 opacity-50' : 'bg-gray-800 border-gray-700 hover:border-emerald-500'}">
+                  <div class="flex justify-between items-start gap-2">
+                    <span class="font-semibold text-sm ${item.checked ? 'line-through' : ''}">${product.name}</span>
+                    <button onclick="event.stopPropagation(); openProductModal('${product.id}')" class="text-gray-400 text-xs p-1">✏️</button>
+                  </div>
+                  <div class="flex items-end justify-between mt-2">
+                    <div class="text-xs text-gray-400">
+                      ${product.pack ? `<div>${product.pack}</div>` : ''}
+                      ${product.price ? `<div class="text-emerald-400 font-medium">${product.price.toFixed(2)} €</div>` : ''}
+                    </div>
+                    ${product.photo ? `<img src="${product.photo}" class="w-10 h-10 rounded-lg object-cover border border-gray-700">` : ''}
+                  </div>
+                  ${item.checked ? `<button onclick="event.stopPropagation(); removeFromList('${product.id}')" class="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 text-xs">✕</button>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    // --- CATALOGUE ---
+    function renderCatalog() {
+      const q = document.getElementById('searchCatalog').value.toLowerCase();
+      const filtered = products.filter(p => p.name.toLowerCase().includes(q));
+      const grid = document.getElementById('catalogGrid');
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="col-span-full text-center text-gray-500 py-8">Aucun produit trouvé.</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(p => {
+        const inList = shoppingList.some(i => i.productId === p.id);
+        return `
+          <div class="bg-gray-800 border ${inList ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
+            <div onclick="addToList('${p.id}')" class="cursor-pointer">
+              ${p.photo ? `<img src="${p.photo}" class="w-full h-20 object-cover rounded-xl mb-2">` : `<div class="w-full h-20 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-2xl">🛍️</div>`}
+              <div class="font-medium text-sm truncate">${p.name}</div>
+              <div class="text-xs text-gray-400 truncate">${p.pack || ''} ${p.price ? '· ' + p.price.toFixed(2) + '€' : ''}</div>
+            </div>
+            <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-700">
+              <button onclick="openProductModal('${p.id}')" class="text-xs text-gray-400">Modifier</button>
+              <button onclick="addToList('${p.id}')" class="text-xs bg-emerald-600/20 text-emerald-400 px-2 py-1 rounded-lg">${inList ? 'Ajouté ✓' : '+ Liste'}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // --- SCANNER CODE-BARRES ---
+    function openScanner(forForm = false) {
+      scanningForForm = forForm;
+      document.getElementById('scannerModal').classList.remove('hidden');
+      html5QrcodeScanner = new Html5Qrcode("reader");
+      html5QrcodeScanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 150 } },
+        (decodedText) => {
+          closeScanner();
+          if (scanningForForm) {
+            document.getElementById('prodBarcode').value = decodedText;
+          } else {
+            const existing = products.find(p => p.barcode === decodedText);
+            if (existing) {
+              addToList(existing.id);
+              alert(`"${existing.name}" ajouté à la liste !`);
+            } else {
+              openProductModal(null, decodedText);
+            }
+          }
+        },
+        () => {}
+      ).catch(err => {
+        alert("Impossible d'accéder à la caméra : " + err);
+        closeScanner();
+      });
+    }
+
+    function closeScanner() {
+      if (html5QrcodeScanner) {
+        html5QrcodeScanner.stop().then(() => {
+          html5QrcodeScanner.clear();
+          html5QrcodeScanner = null;
+        }).catch(() => {});
+      }
+      document.getElementById('scannerModal').classList.add('hidden');
+    }
+
+    // Init
+    renderList();
+  </script>
+</body>
+</html>
