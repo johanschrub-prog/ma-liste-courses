@@ -8,6 +8,8 @@
   <meta name="theme-color" content="#10b981">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/html5-qrcode"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <style>
     body { -webkit-tap-highlight-color: transparent; }
     .tab-active { color: #10b981; border-top: 2px solid #10b981; }
@@ -19,8 +21,8 @@
   <!-- Header -->
   <header class="sticky top-0 z-30 bg-gray-900/95 backdrop-blur border-b border-gray-800 px-4 py-3 flex justify-between items-center">
     <h1 id="headerTitle" class="text-xl font-bold text-emerald-400">Liste de courses</h1>
-    <div class="flex gap-2">
-      <button onclick="openScanner()" class="bg-gray-800 hover:bg-gray-700 text-white p-2 rounded-xl flex items-center gap-1 text-sm border border-gray-700">
+    <div id="headerActions" class="flex gap-2">
+      <button onclick="openScanner('product')" class="bg-gray-800 hover:bg-gray-700 text-white p-2 rounded-xl flex items-center gap-1 text-sm border border-gray-700">
         📷 Scan
       </button>
       <button onclick="openProductModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-medium text-sm">
@@ -53,6 +55,17 @@
       <p class="text-xs text-gray-400">Utilise les flèches pour définir l'ordre de passage dans ton magasin.</p>
       <div id="aislesList" class="space-y-2"></div>
     </section>
+
+    <!-- VUE 4 : CARTES DE FIDÉLITÉ -->
+    <section id="view-cards" class="hidden space-y-4">
+      <div class="flex justify-between items-center">
+        <p class="text-xs text-gray-400">Appuie sur une carte pour afficher son code-barres en caisse.</p>
+        <button onclick="openCardModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl font-medium text-sm">
+          + Carte
+        </button>
+      </div>
+      <div id="cardsList" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+    </section>
   </main>
 
   <!-- Bottom Navigation -->
@@ -65,6 +78,9 @@
     </button>
     <button onclick="switchTab('aisles')" id="tab-aisles" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
       <span class="text-lg">🗂️</span><span>Rayons</span>
+    </button>
+    <button onclick="switchTab('cards')" id="tab-cards" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
+      <span class="text-lg">💳</span><span>Cartes</span>
     </button>
   </nav>
 
@@ -100,7 +116,7 @@
           <label class="text-xs text-gray-400">Code-barres</label>
           <div class="flex gap-2">
             <input id="prodBarcode" type="text" class="flex-1 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
-            <button type="button" onclick="openScanner(true)" class="bg-gray-700 px-3 rounded-xl text-sm">📷</button>
+            <button type="button" onclick="openScanner('productForm')" class="bg-gray-700 px-3 rounded-xl text-sm">📷</button>
           </div>
         </div>
 
@@ -128,20 +144,98 @@
     </div>
   </div>
 
+  <!-- Modal Carte de Fidélité (Ajout / Modif) -->
+  <div id="cardModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h2 id="cardModalTitle" class="text-lg font-bold">Nouvelle carte de fidélité</h2>
+        <button onclick="closeCardModal()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+
+      <input type="hidden" id="cardId">
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs text-gray-400">Enseigne / Nom de la carte *</label>
+          <input id="cardName" type="text" placeholder="Carrefour, Leclerc, Lidl, Intermarché..."
+            class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Numéro / Code de la carte *</label>
+          <div class="flex gap-2">
+            <input id="cardCode" type="text" placeholder="Ex: 1234567890123"
+              class="flex-1 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-mono">
+            <button type="button" onclick="openScanner('cardForm')" class="bg-gray-700 px-3 rounded-xl text-sm" title="Scanner la carte">📷</button>
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Format d'affichage en caisse</label>
+          <select id="cardFormat" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+            <option value="auto">Code-barres (recommandé)</option>
+            <option value="qr">QR Code</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">Couleur de la carte</label>
+          <div id="cardColorPicker" class="flex gap-2 mt-1.5"></div>
+        </div>
+      </div>
+
+      <div class="flex gap-2 pt-2">
+        <button id="btnDeleteCard" onclick="deleteCard()" class="hidden bg-red-600/20 text-red-400 border border-red-600/40 px-4 py-2 rounded-xl text-sm">Supprimer</button>
+        <button onclick="saveCard()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Affichage Carte en Caisse -->
+  <div id="cardDisplayModal" class="fixed inset-0 bg-black/90 z-50 hidden flex items-center justify-center p-4" onclick="closeCardDisplay()">
+    <div class="bg-white text-gray-900 w-full max-w-sm rounded-3xl p-6 space-y-5 shadow-2xl" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center">
+        <div>
+          <div class="text-xs uppercase tracking-wider text-gray-500 font-semibold">Carte de fidélité</div>
+          <h3 id="displayCardName" class="text-2xl font-extrabold text-gray-900"></h3>
+        </div>
+        <button onclick="closeCardDisplay()" class="w-9 h-9 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center text-xl font-bold">&times;</button>
+      </div>
+
+      <div class="bg-gray-50 border border-gray-200 rounded-2xl p-4 flex flex-col items-center justify-center min-h-[170px]">
+        <svg id="displayBarcodeSvg" class="max-w-full"></svg>
+        <div id="displayQrContainer" class="hidden"></div>
+        <div id="displayBarcodeFallback" class="hidden text-center text-xs text-gray-500">
+          Code-barres non générable automatiquement pour ce format — présente le numéro ci-dessous en caisse.
+        </div>
+      </div>
+
+      <div class="text-center">
+        <div class="text-xs text-gray-500 mb-1">Numéro de carte</div>
+        <div id="displayCardCode" class="font-mono text-lg font-bold tracking-widest text-gray-900 select-all"></div>
+      </div>
+
+      <div class="flex gap-2">
+        <button id="btnEditDisplayedCard" class="flex-1 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium text-sm">
+          ✏️ Modifier
+        </button>
+        <button onclick="closeCardDisplay()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm">
+          Fermer
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal Scanner -->
   <div id="scannerModal" class="fixed inset-0 bg-black/90 z-50 hidden flex flex-col items-center justify-center p-4">
     <div class="w-full max-w-sm bg-gray-900 rounded-2xl p-4 space-y-4 border border-gray-700">
       <div class="flex justify-between items-center">
-        <h3 class="font-bold">Scanner un code-barres</h3>
+        <h3 id="scannerTitle" class="font-bold">Scanner un code-barres</h3>
         <button onclick="closeScanner()" class="text-gray-400 text-xl">&times;</button>
       </div>
       <div id="reader" class="w-full rounded-xl overflow-hidden bg-black"></div>
-      <p class="text-xs text-center text-gray-400">Pointe la caméra vers le code-barres du produit</p>
+      <p class="text-xs text-center text-gray-400">Pointe la caméra vers le code-barres ou QR code</p>
     </div>
   </div>
 
   <script>
-    // --- ICÔNES PROPOSÉES ---
+    // --- ICÔNES & COULEURS ---
     const PRESET_ICONS = [
       '🛍️', '🍎', '🍌', '🍊', '🍓', '🍇', '🍅', '🥕',
       '🥦', '🥔', '🧅', '🥗', '🍞', '🥖', '🥐', '🥚',
@@ -149,6 +243,15 @@
       '🍚', '🥫', '🍕', '🍔', '❄️', '🍦', '🍪', '🍫',
       '☕', '🍵', '🧃', '🥤', '💧', '🍷', '🍺', '🧼',
       '🧴', '🧻', '🧽', '🧹', '🐾', '👶', '💊', '🌿'
+    ];
+
+    const CARD_COLORS = [
+      { label: 'Émeraude', cls: 'from-emerald-600 to-teal-700', hex: '#059669' },
+      { label: 'Bleu', cls: 'from-blue-600 to-indigo-700', hex: '#2563eb' },
+      { label: 'Rouge', cls: 'from-red-600 to-rose-700', hex: '#dc2626' },
+      { label: 'Ambre', cls: 'from-amber-500 to-orange-600', hex: '#d97706' },
+      { label: 'Violet', cls: 'from-purple-600 to-fuchsia-700', hex: '#9333ea' },
+      { label: 'Ardoise', cls: 'from-gray-700 to-gray-800', hex: '#374151' }
     ];
 
     // --- DONNÉES INITIALES ---
@@ -159,17 +262,20 @@
       { id: 'a4', name: 'Surgelés', order: 3 }
     ];
     let products = JSON.parse(localStorage.getItem('courses_products')) || [];
-    let shoppingList = JSON.parse(localStorage.getItem('courses_list')) || []; // { productId, qty, checked }
+    let shoppingList = JSON.parse(localStorage.getItem('courses_list')) || [];
+    let loyaltyCards = JSON.parse(localStorage.getItem('courses_cards')) || [];
 
     let html5QrcodeScanner = null;
-    let scanningForForm = false;
+    let scanTarget = 'product';
     let currentPhotoBase64 = '';
     let selectedIcon = '🛍️';
+    let selectedCardColor = CARD_COLORS[0].hex;
 
     function saveData() {
       localStorage.setItem('courses_aisles', JSON.stringify(aisles));
       localStorage.setItem('courses_products', JSON.stringify(products));
       localStorage.setItem('courses_list', JSON.stringify(shoppingList));
+      localStorage.setItem('courses_cards', JSON.stringify(loyaltyCards));
     }
 
     // --- SÉLECTEUR D'ICÔNES ---
@@ -190,17 +296,25 @@
 
     // --- NAVIGATION ---
     function switchTab(tab) {
-      ['list', 'catalog', 'aisles'].forEach(t => {
+      ['list', 'catalog', 'aisles', 'cards'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         const btn = document.getElementById(`tab-${t}`);
         btn.classList.toggle('tab-active', t === tab);
         btn.classList.toggle('text-gray-400', t !== tab);
       });
-      const titles = { list: 'Liste de courses', catalog: 'Catalogue', aisles: 'Rayons & Ordre' };
+      const titles = {
+        list: 'Liste de courses',
+        catalog: 'Catalogue',
+        aisles: 'Rayons & Ordre',
+        cards: 'Cartes de fidélité'
+      };
       document.getElementById('headerTitle').innerText = titles[tab];
+      document.getElementById('headerActions').classList.toggle('hidden', tab === 'cards');
+
       if (tab === 'list') renderList();
       if (tab === 'catalog') renderCatalog();
       if (tab === 'aisles') renderAisles();
+      if (tab === 'cards') renderCards();
     }
 
     // --- GESTION DES RAYONS ---
@@ -396,10 +510,6 @@
       renderCatalog();
     }
 
-    function addToList(productId) {
-      changeQty(productId, 1);
-    }
-
     function toggleCheck(productId) {
       const item = shoppingList.find(i => i.productId === productId);
       if (item) { item.checked = !item.checked; saveData(); renderList(); }
@@ -514,18 +624,184 @@
       }).join('');
     }
 
+    // --- CARTES DE FIDÉLITÉ ---
+    function renderCardColorPicker() {
+      const container = document.getElementById('cardColorPicker');
+      container.innerHTML = CARD_COLORS.map(c => `
+        <button type="button" onclick="selectCardColor('${c.hex}')"
+          class="w-8 h-8 rounded-full border-2 transition ${selectedCardColor === c.hex ? 'border-white scale-110' : 'border-transparent opacity-70'}"
+          style="background-color: ${c.hex}" title="${c.label}"></button>
+      `).join('');
+    }
+
+    function selectCardColor(hex) {
+      selectedCardColor = hex;
+      renderCardColorPicker();
+    }
+
+    function renderCards() {
+      const container = document.getElementById('cardsList');
+      if (loyaltyCards.length === 0) {
+        container.innerHTML = `<div class="col-span-full text-center text-gray-500 py-12">Aucune carte enregistrée.<br>Ajoute ta première carte de fidélité !</div>`;
+        return;
+      }
+
+      container.innerHTML = loyaltyCards.map(c => `
+        <div onclick="openCardDisplay('${c.id}')"
+          class="rounded-2xl p-4 text-white shadow-lg cursor-pointer transition hover:scale-[1.01] flex flex-col justify-between min-h-[120px] relative overflow-hidden"
+          style="background: linear-gradient(135deg, ${c.color || '#059669'}, #111827)">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <div class="text-[11px] uppercase tracking-wider opacity-80">Carte fidélité</div>
+              <div class="text-lg font-bold leading-snug">${c.name}</div>
+            </div>
+            <button onclick="event.stopPropagation(); openCardModal('${c.id}')" class="bg-black/25 hover:bg-black/40 px-2.5 py-1 rounded-lg text-xs">
+              ✏️
+            </button>
+          </div>
+          <div class="mt-4 flex items-end justify-between">
+            <span class="font-mono text-sm tracking-wider opacity-95 truncate">${c.code}</span>
+            <span class="text-xs bg-white/20 px-2 py-0.5 rounded-md font-medium">Scanner ↗</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openCardModal(cardId = null, prefillCode = '') {
+      if (cardId) {
+        const c = loyaltyCards.find(x => x.id === cardId);
+        document.getElementById('cardModalTitle').innerText = 'Modifier la carte';
+        document.getElementById('cardId').value = c.id;
+        document.getElementById('cardName').value = c.name;
+        document.getElementById('cardCode').value = c.code;
+        document.getElementById('cardFormat').value = c.format || 'auto';
+        selectedCardColor = c.color || CARD_COLORS[0].hex;
+        document.getElementById('btnDeleteCard').classList.remove('hidden');
+      } else {
+        document.getElementById('cardModalTitle').innerText = 'Nouvelle carte de fidélité';
+        document.getElementById('cardId').value = '';
+        document.getElementById('cardName').value = '';
+        document.getElementById('cardCode').value = prefillCode;
+        document.getElementById('cardFormat').value = 'auto';
+        selectedCardColor = CARD_COLORS[0].hex;
+        document.getElementById('btnDeleteCard').classList.add('hidden');
+      }
+      renderCardColorPicker();
+      document.getElementById('cardModal').classList.remove('hidden');
+    }
+
+    function closeCardModal() {
+      document.getElementById('cardModal').classList.add('hidden');
+    }
+
+    function saveCard() {
+      const id = document.getElementById('cardId').value;
+      const name = document.getElementById('cardName').value.trim();
+      const code = document.getElementById('cardCode').value.trim();
+      if (!name || !code) return alert('Indique au moins le nom de l’enseigne et le numéro de la carte.');
+
+      const data = {
+        id: id || 'c' + Date.now(),
+        name,
+        code,
+        format: document.getElementById('cardFormat').value,
+        color: selectedCardColor
+      };
+
+      if (id) {
+        const idx = loyaltyCards.findIndex(c => c.id === id);
+        loyaltyCards[idx] = data;
+      } else {
+        loyaltyCards.push(data);
+      }
+      saveData();
+      closeCardModal();
+      renderCards();
+    }
+
+    function deleteCard() {
+      const id = document.getElementById('cardId').value;
+      if (!confirm('Supprimer cette carte de fidélité ?')) return;
+      loyaltyCards = loyaltyCards.filter(c => c.id !== id);
+      saveData();
+      closeCardModal();
+      renderCards();
+    }
+
+    function openCardDisplay(cardId) {
+      const c = loyaltyCards.find(x => x.id === cardId);
+      if (!c) return;
+
+      document.getElementById('displayCardName').innerText = c.name;
+      document.getElementById('displayCardCode').innerText = c.code;
+      document.getElementById('btnEditDisplayedCard').onclick = () => {
+        closeCardDisplay();
+        openCardModal(c.id);
+      };
+
+      const svg = document.getElementById('displayBarcodeSvg');
+      const qrBox = document.getElementById('displayQrContainer');
+      const fallback = document.getElementById('displayBarcodeFallback');
+
+      svg.classList.add('hidden');
+      qrBox.classList.add('hidden');
+      fallback.classList.add('hidden');
+      qrBox.innerHTML = '';
+
+      if (c.format === 'qr') {
+        qrBox.classList.remove('hidden');
+        new QRCode(qrBox, {
+          text: c.code,
+          width: 170,
+          height: 170,
+          colorDark: '#111827',
+          colorLight: '#ffffff'
+        });
+      } else {
+        try {
+          svg.classList.remove('hidden');
+          JsBarcode(svg, c.code, {
+            format: 'CODE128',
+            lineColor: '#111827',
+            background: '#f9fafb',
+            width: 2,
+            height: 85,
+            displayValue: false
+          });
+        } catch (err) {
+          svg.classList.add('hidden');
+          fallback.classList.remove('hidden');
+        }
+      }
+
+      document.getElementById('cardDisplayModal').classList.remove('hidden');
+    }
+
+    function closeCardDisplay() {
+      document.getElementById('cardDisplayModal').classList.add('hidden');
+    }
+
     // --- SCANNER CODE-BARRES ---
-    function openScanner(forForm = false) {
-      scanningForForm = forForm;
+    function openScanner(target = 'product') {
+      scanTarget = target;
+      const titles = {
+        product: 'Scanner un produit',
+        productForm: 'Scanner le code-barres du produit',
+        cardForm: 'Scanner la carte de fidélité'
+      };
+      document.getElementById('scannerTitle').innerText = titles[target] || 'Scanner';
       document.getElementById('scannerModal').classList.remove('hidden');
+
       html5QrcodeScanner = new Html5Qrcode("reader");
       html5QrcodeScanner.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 250, height: 150 } },
         (decodedText) => {
           closeScanner();
-          if (scanningForForm) {
+          if (scanTarget === 'productForm') {
             document.getElementById('prodBarcode').value = decodedText;
+          } else if (scanTarget === 'cardForm') {
+            document.getElementById('cardCode').value = decodedText;
           } else {
             const existing = products.find(p => p.barcode === decodedText);
             if (existing) {
