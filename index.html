@@ -677,8 +677,49 @@
         return;
       }
 
+      let totalAll = 0;
+      let totalRemaining = 0;
+      let totalChecked = 0;
+      let missingPriceCount = 0;
+
+      shoppingList.forEach(item => {
+        const prod = products.find(p => p.id === item.productId);
+        if (!prod) return;
+        const qty = item.qty || 1;
+        if (typeof prod.price === 'number' && !Number.isNaN(prod.price)) {
+          const lineTotal = prod.price * qty;
+          totalAll += lineTotal;
+          if (item.checked) {
+            totalChecked += lineTotal;
+          } else {
+            totalRemaining += lineTotal;
+          }
+        } else {
+          missingPriceCount += 1;
+        }
+      });
+
+      let html = `
+        <div class="bg-gray-800/90 border border-gray-700 rounded-2xl p-4 shadow-sm space-y-2">
+          <div class="flex items-baseline justify-between gap-2">
+            <div>
+              <div class="text-xs uppercase tracking-wider text-gray-400 font-semibold">Total estimé de la liste</div>
+              <div class="text-2xl font-extrabold text-emerald-400">${totalAll.toFixed(2)} €</div>
+            </div>
+            <div class="text-right text-xs space-y-0.5">
+              <div class="text-gray-300">Reste : <span class="font-bold text-white">${totalRemaining.toFixed(2)} €</span></div>
+              <div class="text-gray-400">Coché : <span class="font-semibold text-gray-300">${totalChecked.toFixed(2)} €</span></div>
+            </div>
+          </div>
+          ${missingPriceCount > 0 ? `
+            <div class="text-[11px] text-amber-400/90 pt-1 border-t border-gray-700/70">
+              ⚠️ ${missingPriceCount} article${missingPriceCount > 1 ? 's' : ''} sans prix renseigné
+            </div>
+          ` : ''}
+        </div>
+      `;
+
       aisles.sort((a, b) => a.order - b.order);
-      let html = '';
 
       aisles.forEach(aisle => {
         const items = shoppingList
