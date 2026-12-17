@@ -45,7 +45,7 @@
     <section id="view-catalog" class="hidden space-y-4">
       <input id="searchCatalog" type="text" placeholder="Rechercher un produit..." oninput="renderCatalog()"
         class="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
-      <div id="catalogGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+      <div id="catalogGrid" class="space-y-6"></div>
     </section>
 
     <!-- VUE 3 : RAYONS -->
@@ -294,7 +294,6 @@
       if (!packText) return '';
 
       const clean = packText.toLowerCase().replace(/,/g, '.').trim();
-      // Détecte ex: "6 x 33 cl", "4x100g", "500 g", "1.5 l", "750 ml", "250 gr"
       const match = clean.match(/(?:(\d+(?:\.\d+)?)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gr|mg|l|ml|cl|dl)\b/);
       if (!match) return '';
 
@@ -827,45 +826,77 @@
     }
 
     // --- CATALOGUE ---
+    function renderCatalogCard(p) {
+      const listItem = shoppingList.find(i => i.productId === p.id);
+      const qty = listItem ? (listItem.qty || 1) : 0;
+      const unitPrice = getUnitPriceText(p.price, p.pack);
+      return `
+        <div class="bg-gray-800 border ${qty > 0 ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
+          <div onclick="changeQty('${p.id}', 1)" class="cursor-pointer">
+            ${p.photo
+              ? `<img src="${p.photo}" class="w-full h-24 object-contain bg-white rounded-xl mb-2 p-1">`
+              : `<div class="w-full h-24 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-4xl">${p.icon || '🛍️'}</div>`}
+            <div class="font-medium text-sm truncate">${p.name}</div>
+            <div class="text-xs text-gray-400 truncate">${p.pack || ''} ${p.price ? '· ' + p.price.toFixed(2) + '€' : ''}</div>
+            ${unitPrice ? `<div class="text-[10px] text-emerald-400/90 mt-0.5">${unitPrice}</div>` : ''}
+          </div>
+          <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-700 gap-1">
+            <button onclick="openProductModal('${p.id}')" class="text-xs text-gray-400 p-1">✏️</button>
+            ${qty > 0 ? `
+              <div class="flex items-center gap-1.5 bg-gray-900 rounded-lg p-0.5 border border-gray-700">
+                <button onclick="changeQty('${p.id}', -1)" class="w-6 h-6 rounded bg-gray-800 text-white text-xs font-bold">−</button>
+                <span class="text-xs font-bold text-emerald-400 min-w-[16px] text-center">${qty}</span>
+                <button onclick="changeQty('${p.id}', 1)" class="w-6 h-6 rounded bg-emerald-600 text-white text-xs font-bold">+</button>
+              </div>
+            ` : `
+              <button onclick="changeQty('${p.id}', 1)" class="text-xs bg-emerald-600/20 text-emerald-400 px-2.5 py-1 rounded-lg font-medium">+ Liste</button>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
     function renderCatalog() {
       const q = document.getElementById('searchCatalog').value.toLowerCase();
       const filtered = products.filter(p => p.name.toLowerCase().includes(q));
       const grid = document.getElementById('catalogGrid');
 
       if (filtered.length === 0) {
-        grid.innerHTML = `<div class="col-span-full text-center text-gray-500 py-8">Aucun produit trouvé.</div>`;
+        grid.innerHTML = `<div class="text-center text-gray-500 py-8">Aucun produit trouvé.</div>`;
         return;
       }
 
-      grid.innerHTML = filtered.map(p => {
-        const listItem = shoppingList.find(i => i.productId === p.id);
-        const qty = listItem ? (listItem.qty || 1) : 0;
-        const unitPrice = getUnitPriceText(p.price, p.pack);
-        return `
-          <div class="bg-gray-800 border ${qty > 0 ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
-            <div onclick="changeQty('${p.id}', 1)" class="cursor-pointer">
-              ${p.photo
-                ? `<img src="${p.photo}" class="w-full h-24 object-contain bg-white rounded-xl mb-2 p-1">`
-                : `<div class="w-full h-24 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-4xl">${p.icon || '🛍️'}</div>`}
-              <div class="font-medium text-sm truncate">${p.name}</div>
-              <div class="text-xs text-gray-400 truncate">${p.pack || ''} ${p.price ? '· ' + p.price.toFixed(2) + '€' : ''}</div>
-              ${unitPrice ? `<div class="text-[10px] text-emerald-400/90 mt-0.5">${unitPrice}</div>` : ''}
-            </div>
-            <div class="flex justify-between items-center mt-2 pt-2 border-t border-gray-700 gap-1">
-              <button onclick="openProductModal('${p.id}')" class="text-xs text-gray-400 p-1">✏️</button>
-              ${qty > 0 ? `
-                <div class="flex items-center gap-1.5 bg-gray-900 rounded-lg p-0.5 border border-gray-700">
-                  <button onclick="changeQty('${p.id}', -1)" class="w-6 h-6 rounded bg-gray-800 text-white text-xs font-bold">−</button>
-                  <span class="text-xs font-bold text-emerald-400 min-w-[16px] text-center">${qty}</span>
-                  <button onclick="changeQty('${p.id}', 1)" class="w-6 h-6 rounded bg-emerald-600 text-white text-xs font-bold">+</button>
-                </div>
-              ` : `
-                <button onclick="changeQty('${p.id}', 1)" class="text-xs bg-emerald-600/20 text-emerald-400 px-2.5 py-1 rounded-lg font-medium">+ Liste</button>
-              `}
+      aisles.sort((a, b) => a.order - b.order);
+      let html = '';
+
+      aisles.forEach(aisle => {
+        const aisleProducts = filtered.filter(p => p.aisleId === aisle.id);
+        if (aisleProducts.length === 0) return;
+
+        html += `
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">${aisle.name}</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              ${aisleProducts.map(renderCatalogCard).join('')}
             </div>
           </div>
         `;
-      }).join('');
+      });
+
+      const aisleIds = new Set(aisles.map(a => a.id));
+      const uncategorized = filtered.filter(p => !p.aisleId || !aisleIds.has(p.aisleId));
+      if (uncategorized.length > 0) {
+        html += `
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">Sans rayon</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              ${uncategorized.map(renderCatalogCard).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      grid.innerHTML = html;
     }
 
     // --- CARTES DE FIDÉLITÉ ---
