@@ -31,6 +31,11 @@
     </div>
   </header>
 
+  <!-- Bandeau recherche en ligne -->
+  <div id="lookupToast" class="fixed top-16 inset-x-4 max-w-md mx-auto z-40 hidden bg-gray-800 border border-emerald-500/50 text-emerald-300 text-xs px-4 py-2.5 rounded-xl shadow-lg text-center">
+    🔎 Recherche du produit en ligne...
+  </div>
+
   <!-- Main Content -->
   <main class="p-4 max-w-2xl mx-auto">
     <!-- VUE 1 : LISTE DE COURSES -->
@@ -91,6 +96,8 @@
         <h2 id="modalTitle" class="text-lg font-bold">Nouveau produit</h2>
         <button onclick="closeProductModal()" class="text-gray-400 text-xl">&times;</button>
       </div>
+
+      <div id="lookupNotice" class="hidden text-xs bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 rounded-xl px-3 py-2"></div>
 
       <input type="hidden" id="prodId">
       <div class="space-y-3">
@@ -371,8 +378,132 @@
       renderAisles();
     }
 
+    // --- RECHERCHE EN LIGNE (OPEN FOOD FACTS / OPEN BEAUTY FACTS) ---
+    function suggestAisleId(categoriesText = '', fallbackId = '') {
+      const txt = categoriesText.toLowerCase();
+      const matchByKeyword = (keywords) => {
+        const found = aisles.find(a => keywords.some(k => a.name.toLowerCase().includes(k)));
+        return found ? found.id : null;
+      };
+
+      if (txt.includes('frozen') || txt.includes('surgel') || txt.includes('glace')) {
+        return matchByKeyword(['surgel']) || fallbackId;
+      }
+      if (txt.includes('fruit') || txt.includes('vegetable') || txt.includes('légume')) {
+        return matchByKeyword(['fruit', 'légume']) || fallbackId;
+      }
+      if (txt.includes('dairy') || txt.includes('milk') || txt.includes('cheese') || txt.includes('yogurt') || txt.includes('frais') || txt.includes('lait') || txt.includes('fromage')) {
+        return matchByKeyword(['frais', 'lait']) || fallbackId;
+      }
+      if (txt.includes('hygiene') || txt.includes('soap') || txt.includes('shampoo') || txt.includes('cosmetic')) {
+        return matchByKeyword(['hygiène', 'beauté', 'soin', 'entretien']) || fallbackId;
+      }
+      return matchByKeyword(['épicerie', 'sec']) || fallbackId;
+    }
+
+    async function imageUrlToBase64(url) {
+      if (!url) return '';
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return '';
+        const blob = await res.blob();
+        return await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const canvas = document.createElement('canvas');
+              const max = 400;
+              let w = img.width, h = img.height;
+              if (w > h && w > max) { h *= max / w; w = max; }
+              else if (h > max) { w *= max / h; h = max; }
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL('image/jpeg', 0.7));
+            };
+            img.onerror = () => resolve('');
+            img.src = reader.result;
+          };
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        return '';
+      }
+    }
+
+    async function lookupBarcodeOnline(barcode) {
+      const endpoints = [
+        `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
+        `https://world.openbeautyfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          const response = await fetch(url, { signal: controller.signal });
+          clearTimeout(timeoutId);
+          if (!response.ok) continue;
+
+          const data = await response.json();
+          if (data.status === 1 && data.product) {
+            const p = data.product;
+            const rawName = (p.product_name_fr || p.product_name || '').trim();
+            const brand = (p.brands || '').split(',')[0].trim();
+            const name = rawName
+              ? (brand && !rawName.toLowerCase().includes(brand.toLowerCase()) ? `${rawName} (${brand})` : rawName)
+              : brand;
+
+            if (!name) continue;
+
+            const pack = (p.quantity || '').trim();
+            const imageUrl = p.image_front_small_url || p.image_front_url || p.image_url || '';
+            const photoBase64 = await imageUrlToBase64(imageUrl);
+            const categoriesText = `${p.categories || ''} ${(p.categories_tags || []).join(' ')}`;
+
+            return {
+              found: true,
+              name,
+              pack,
+              photoBase64,
+              categoriesText
+            };
+          }
+        } catch {
+          // Passe au endpoint suivant en cas d'échec ou timeout
+        }
+      }
+
+      return { found: false };
+    }
+
+    async function handleScannedUnknownBarcode(barcode) {
+      const toast = document.getElementById('lookupToast');
+      toast.classList.remove('hidden');
+      const result = await lookupBarcodeOnline(barcode);
+      toast.classList.add('hidden');
+
+      if (!result.found) {
+        openProductModal(null, barcode, {
+          notice: `Code ${barcode} non trouvé en ligne — complète la fiche manuellement.`
+        });
+        return;
+      }
+
+      const suggestedAisleId = suggestAisleId(result.categoriesText, aisles[0]?.id || '');
+      openProductModal(null, barcode, {
+        name: result.name,
+        pack: result.pack,
+        photoBase64: result.photoBase64,
+        aisleId: suggestedAisleId,
+        notice: '✨ Produit trouvé en ligne — vérifie ou complète avant d’enregistrer.'
+      });
+    }
+
     // --- GESTION DES PRODUITS ---
-    function openProductModal(productId = null, prefillBarcode = '') {
+    function openProductModal(productId = null, prefillBarcode = '', prefillData = null) {
       const select = document.getElementById('prodAisle');
       aisles.sort((a, b) => a.order - b.order);
       select.innerHTML = aisles.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
@@ -381,8 +512,10 @@
       selectedIcon = '🛍️';
       const preview = document.getElementById('prodPhotoPreview');
       const btnRemovePhoto = document.getElementById('btnRemovePhoto');
+      const noticeEl = document.getElementById('lookupNotice');
       preview.classList.add('hidden');
       btnRemovePhoto.classList.add('hidden');
+      noticeEl.classList.add('hidden');
       document.getElementById('prodPhotoInput').value = '';
 
       if (productId) {
@@ -405,10 +538,21 @@
       } else {
         document.getElementById('modalTitle').innerText = 'Nouveau produit';
         document.getElementById('prodId').value = '';
-        document.getElementById('prodName').value = '';
+        document.getElementById('prodName').value = prefillData?.name || '';
         document.getElementById('prodPrice').value = '';
-        document.getElementById('prodPack').value = '';
+        document.getElementById('prodPack').value = prefillData?.pack || '';
+        document.getElementById('prodAisle').value = prefillData?.aisleId || (aisles[0]?.id || '');
         document.getElementById('prodBarcode').value = prefillBarcode;
+        if (prefillData?.photoBase64) {
+          currentPhotoBase64 = prefillData.photoBase64;
+          preview.src = prefillData.photoBase64;
+          preview.classList.remove('hidden');
+          btnRemovePhoto.classList.remove('hidden');
+        }
+        if (prefillData?.notice) {
+          noticeEl.innerText = prefillData.notice;
+          noticeEl.classList.remove('hidden');
+        }
         document.getElementById('btnDeleteProd').classList.add('hidden');
       }
       renderIconPicker();
@@ -508,6 +652,10 @@
       saveData();
       renderList();
       renderCatalog();
+    }
+
+    function addToList(productId) {
+      changeQty(productId, 1);
     }
 
     function toggleCheck(productId) {
@@ -808,7 +956,7 @@
               changeQty(existing.id, 1);
               alert(`"${existing.name}" ajouté à la liste !`);
             } else {
-              openProductModal(null, decodedText);
+              handleScannedUnknownBarcode(decodedText);
             }
           }
         },
