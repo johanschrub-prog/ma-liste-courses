@@ -928,7 +928,19 @@
           if (mode === 'alias') document.getElementById('prodAlias').value = cleanAisleName(interim);
           setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
         }
-        if (finalText) applyTranscript(finalText);
+        if (finalText) {
+          applyTranscript(finalText);
+          // Safari iPhone n'envoie parfois jamais onend : sans ce nettoyage,
+          // le tap suivant croit la dictée encore active et ne démarre rien.
+          setTimeout(() => {
+            if (aisleRecognition === recognition) {
+              aisleRecognition = null;
+              aisleRecognitionMode = null;
+              setAisleMicVisual(mode, false);
+              try { recognition.stop(); } catch (e) {}
+            }
+          }, 1200);
+        }
       };
       recognition.onerror = (event) => {
         const messages = {
@@ -940,6 +952,11 @@
         };
         if (event.error !== 'aborted') {
           setAisleVoiceStatus(mode, (messages[event.error] || '🎤 La dictée a échoué, réessaie ou tape le nom au clavier.') + ` (code : ${event.error})`);
+        }
+        if (aisleRecognition === recognition) {
+          aisleRecognition = null;
+          aisleRecognitionMode = null;
+          setAisleMicVisual(mode, false);
         }
       };
       recognition.onend = () => {
@@ -1674,6 +1691,14 @@
           const result = event.results[i];
           if (result.isFinal) {
             voiceListFailures = 0;
+            if (isIOS) {
+              const session = recognition;
+              setTimeout(() => {
+                if (voiceListActive && voiceListRecognition === session) {
+                  try { session.stop(); } catch (e) {}
+                }
+              }, 2500);
+            }
             const lines = addVoiceItems(result[0].transcript);
             renderVoiceListLines(lines, 'Écoute… continue ou appuie pour arrêter.');
           } else interim += result[0].transcript;
