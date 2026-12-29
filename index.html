@@ -58,12 +58,15 @@
     <section id="view-aisles" class="hidden space-y-4">
       <div class="flex gap-2">
         <input id="newAisleName" type="text" placeholder="Nouveau rayon (ex: Surgelés)..."
-          class="flex-1 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+          class="flex-1 min-w-0 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+        <button type="button" id="aisleMicBtn" onclick="toggleAisleDictation('aisles')" title="Dicter le nom du rayon" aria-label="Dicter le nom du rayon"
+          class="bg-gray-700 hover:bg-gray-600 px-3.5 py-3 rounded-xl text-lg">🎤</button>
         <button onclick="addAisle()" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-3 rounded-xl font-medium">
           Ajouter
         </button>
       </div>
-      <p class="text-xs text-gray-400">Utilise les flèches pour définir l'ordre de passage dans ton magasin.</p>
+      <p id="aisleVoiceStatus" class="hidden text-xs text-emerald-300"></p>
+      <p class="text-xs text-gray-400">🎤 Dicte le nom d'un rayon, vérifie-le, puis appuie sur Ajouter. Utilise les flèches pour définir l'ordre de passage dans ton magasin, et 🗑️ pour supprimer un rayon.</p>
       <div id="aislesList" class="space-y-2"></div>
     </section>
 
@@ -149,7 +152,12 @@
         <div id="unitPricePreview" class="hidden text-xs text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 rounded-lg px-3 py-1.5 font-medium"></div>
         <div>
           <label class="text-xs text-gray-400">Rayon</label>
-          <select id="prodAisle" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
+          <div class="flex gap-2">
+            <select id="prodAisle" class="flex-1 min-w-0 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
+            <button type="button" id="prodAisleMicBtn" onclick="toggleAisleDictation('product')" title="Dicter le rayon (ajouté automatiquement s'il n'existe pas)" aria-label="Dicter le rayon"
+              class="bg-gray-700 hover:bg-gray-600 px-3.5 rounded-xl text-lg">🎤</button>
+          </div>
+          <p id="prodAisleVoiceStatus" class="hidden text-xs text-emerald-300 mt-1"></p>
         </div>
         <div>
           <label class="text-xs text-gray-400">Code-barres</label>
@@ -455,19 +463,48 @@
           <div class="flex items-center gap-1">
             <button onclick="moveAisle('${a.id}', -1)" class="p-2 bg-gray-700 rounded-lg text-xs" ${idx === 0 ? 'disabled opacity-30' : ''}>▲</button>
             <button onclick="moveAisle('${a.id}', 1)" class="p-2 bg-gray-700 rounded-lg text-xs" ${idx === aisles.length - 1 ? 'disabled opacity-30' : ''}>▼</button>
-            <button onclick="deleteAisle('${a.id}')" class="p-2 text-red-400 text-xs">🗑️</button>
+            <button onclick="deleteAisle('${a.id}')" title="Supprimer ce rayon" aria-label="Supprimer ce rayon" class="px-2.5 py-2 bg-red-600/15 border border-red-600/40 text-red-400 rounded-lg text-xs">🗑️</button>
           </div>
         </div>
       `).join('');
     }
 
+    function normalizeAisleName(name) {
+      return (name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    function cleanAisleName(name) {
+      const cleaned = (name || '').trim().replace(/[.!?]+$/, '').trim();
+      return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+    }
+
+    function findAisleByName(name) {
+      const target = normalizeAisleName(name);
+      return aisles.find(a => normalizeAisleName(a.name) === target) || null;
+    }
+
+    // Crée le rayon s'il n'existe pas (comparaison insensible à la casse et aux accents).
+    // Retourne { aisle, created } ou null si le nom est vide.
+    function ensureAisle(name) {
+      const cleaned = cleanAisleName(name);
+      if (!cleaned) return null;
+      const existing = findAisleByName(cleaned);
+      if (existing) return { aisle: existing, created: false };
+      const aisle = { id: 'a' + Date.now(), name: cleaned, order: aisles.length };
+      aisles.push(aisle);
+      saveData();
+      return { aisle, created: true };
+    }
+
     function addAisle() {
       const input = document.getElementById('newAisleName');
-      const name = input.value.trim();
+      const name = cleanAisleName(input.value);
       if (!name) return;
-      aisles.push({ id: 'a' + Date.now(), name, order: aisles.length });
+      const result = ensureAisle(name);
       input.value = '';
-      saveData();
+      setAisleVoiceStatus('aisles', result.created
+        ? `✅ Rayon « ${result.aisle.name} » ajouté.`
+        : `ℹ️ Le rayon « ${result.aisle.name} » existe déjà.`);
       renderAisles();
     }
 
@@ -488,11 +525,124 @@
     }
 
     function deleteAisle(id) {
-      if (!confirm('Supprimer ce rayon ?')) return;
+      const aisle = aisles.find(a => a.id === id);
+      if (!aisle) return;
+      const affected = products.filter(p => p.aisleId === id);
+      const detail = affected.length
+        ? `\n\n${affected.length} produit${affected.length > 1 ? 's' : ''} de ce rayon passer${affected.length > 1 ? 'ont' : 'a'} en « Sans rayon » (aucun produit ne sera supprimé).`
+        : '';
+      if (!confirm(`Supprimer le rayon « ${aisle.name} » ?${detail}`)) return;
+      affected.forEach(p => { p.aisleId = ''; });
       aisles = aisles.filter(a => a.id !== id);
       aisles.forEach((a, i) => a.order = i);
       saveData();
       renderAisles();
+      renderList();
+      renderCatalog();
+    }
+
+    // --- DICTÉE VOCALE DES RAYONS ---
+    let aisleRecognition = null;
+    let aisleRecognitionMode = null;
+
+    function setAisleVoiceStatus(mode, message) {
+      const el = document.getElementById(mode === 'product' ? 'prodAisleVoiceStatus' : 'aisleVoiceStatus');
+      if (!el) return;
+      el.textContent = message || '';
+      el.classList.toggle('hidden', !message);
+    }
+
+    function setAisleMicVisual(mode, listening) {
+      const btn = document.getElementById(mode === 'product' ? 'prodAisleMicBtn' : 'aisleMicBtn');
+      if (!btn) return;
+      btn.textContent = listening ? '⏹️' : '🎤';
+      btn.classList.toggle('bg-red-600', listening);
+      btn.classList.toggle('animate-pulse', listening);
+      btn.classList.toggle('bg-gray-700', !listening);
+    }
+
+    function populateProdAisleSelect(selectedId) {
+      const select = document.getElementById('prodAisle');
+      aisles.sort((a, b) => a.order - b.order);
+      select.innerHTML = '<option value="">Sans rayon</option>' +
+        aisles.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+      select.value = aisles.some(a => a.id === selectedId) ? selectedId : '';
+    }
+
+    // mode 'aisles' : dicte dans le champ Nouveau rayon (à vérifier puis Ajouter)
+    // mode 'product' : dicte le rayon du produit, créé et sélectionné directement
+    function toggleAisleDictation(mode) {
+      if (aisleRecognition && aisleRecognitionMode === mode) {
+        aisleRecognition.stop();
+        return;
+      }
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        setAisleVoiceStatus(mode, '🎤 La dictée vocale n\'est pas disponible sur ce navigateur. Tu peux taper le nom du rayon au clavier.');
+        return;
+      }
+      if (aisleRecognition) aisleRecognition.stop();
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'fr-FR';
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      aisleRecognition = recognition;
+      aisleRecognitionMode = mode;
+      setAisleMicVisual(mode, true);
+      setAisleVoiceStatus(mode, '🎤 Écoute… dis le nom du rayon.');
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        let finalText = '';
+        for (const result of event.results) {
+          if (result.isFinal) finalText += result[0].transcript;
+          else interim += result[0].transcript;
+        }
+        if (interim && !finalText) {
+          setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
+          return;
+        }
+        const name = cleanAisleName(finalText);
+        if (!name) return;
+        if (mode === 'product') {
+          const result = ensureAisle(name);
+          populateProdAisleSelect(result.aisle.id);
+          setAisleVoiceStatus(mode, result.created
+            ? `✅ Rayon « ${result.aisle.name} » ajouté et sélectionné.`
+            : `✅ Rayon « ${result.aisle.name} » sélectionné.`);
+        } else {
+          document.getElementById('newAisleName').value = name;
+          setAisleVoiceStatus(mode, `🎤 « ${name} » — vérifie l\'orthographe puis appuie sur Ajouter.`);
+        }
+      };
+      recognition.onerror = (event) => {
+        const messages = {
+          'not-allowed': '🎤 Accès au micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, ou tape le nom au clavier.',
+          'service-not-allowed': '🎤 Accès au micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, ou tape le nom au clavier.',
+          'no-speech': '🎤 Je n\'ai rien entendu, réessaie en parlant après le bip.',
+          'audio-capture': '🎤 Aucun micro détecté sur cet appareil.',
+          'network': '🎤 La reconnaissance vocale a besoin d\'une connexion, réessaie.'
+        };
+        if (event.error !== 'aborted') {
+          setAisleVoiceStatus(mode, messages[event.error] || '🎤 La dictée a échoué, réessaie ou tape le nom au clavier.');
+        }
+      };
+      recognition.onend = () => {
+        setAisleMicVisual(mode, false);
+        if (aisleRecognition === recognition) {
+          aisleRecognition = null;
+          aisleRecognitionMode = null;
+        }
+      };
+      try {
+        recognition.start();
+      } catch (e) {
+        setAisleMicVisual(mode, false);
+        aisleRecognition = null;
+        aisleRecognitionMode = null;
+        setAisleVoiceStatus(mode, '🎤 Impossible de démarrer le micro, réessaie.');
+      }
     }
 
     // --- RECHERCHE EN LIGNE (OPEN FOOD FACTS / OPEN BEAUTY FACTS) ---
@@ -621,9 +771,8 @@
 
     // --- GESTION DES PRODUITS ---
     function openProductModal(productId = null, prefillBarcode = '', prefillData = null) {
-      const select = document.getElementById('prodAisle');
-      aisles.sort((a, b) => a.order - b.order);
-      select.innerHTML = aisles.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
+      populateProdAisleSelect('');
+      setAisleVoiceStatus('product', '');
 
       currentPhotoBase64 = '';
       selectedIcon = '🛍️';
@@ -642,7 +791,7 @@
         document.getElementById('prodName').value = p.name;
         document.getElementById('prodPrice').value = p.price || '';
         document.getElementById('prodPack').value = p.pack || '';
-        document.getElementById('prodAisle').value = p.aisleId || (aisles[0]?.id || '');
+        populateProdAisleSelect(p.aisleId || '');
         document.getElementById('prodBarcode').value = p.barcode || '';
         selectedIcon = p.icon || '🛍️';
         if (p.photo) {
@@ -658,7 +807,7 @@
         document.getElementById('prodName').value = prefillData?.name || '';
         document.getElementById('prodPrice').value = '';
         document.getElementById('prodPack').value = prefillData?.pack || '';
-        document.getElementById('prodAisle').value = prefillData?.aisleId || (aisles[0]?.id || '');
+        populateProdAisleSelect(prefillData?.aisleId || '');
         document.getElementById('prodBarcode').value = prefillBarcode;
         if (prefillData?.photoBase64) {
           currentPhotoBase64 = prefillData.photoBase64;
@@ -849,10 +998,12 @@
 
       aisles.sort((a, b) => a.order - b.order);
 
-      aisles.forEach(aisle => {
+      [...aisles, { id: '__sans_rayon__', name: 'Sans rayon' }].forEach(aisle => {
         const items = shoppingList
           .map(item => ({ item, product: products.find(p => p.id === item.productId) }))
-          .filter(x => x.product && x.product.aisleId === aisle.id);
+          .filter(x => x.product && (aisle.id === '__sans_rayon__'
+            ? (!x.product.aisleId || !aisles.some(a => a.id === x.product.aisleId))
+            : x.product.aisleId === aisle.id));
 
         if (items.length === 0) return;
 
