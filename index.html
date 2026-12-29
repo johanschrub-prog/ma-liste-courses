@@ -59,6 +59,15 @@
       </button>
       <p class="text-[11px] text-gray-500 text-center">Ex : « deux lait, un pain, trois coca et un Schweppes » — appuie à nouveau pour arrêter.</p>
       <div id="voiceListResult" class="hidden bg-gray-800 border border-gray-700 rounded-2xl p-3 text-sm space-y-1.5"></div>
+      <div id="iosDictation" class="hidden bg-gray-800 border border-emerald-700 rounded-2xl p-3 space-y-2">
+        <p class="text-sm text-gray-200">🎤 Appuie dans le champ, puis sur le micro du clavier, et dis tes produits avec les quantités. Exemple : « deux lait », puis « trois coca ».</p>
+        <div class="flex gap-2">
+          <input id="iosDictationInput" type="text" placeholder="Dicte ou tape ici…" class="flex-1 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2.5 text-base min-w-0"
+                 onkeydown="if(event.key==='Enter') submitIosDictation()">
+          <button onclick="submitIosDictation()" class="bg-emerald-600 text-white font-semibold px-4 rounded-xl shrink-0">Ajouter</button>
+        </div>
+        <button onclick="document.getElementById('iosDictation').classList.add('hidden')" class="text-xs text-gray-400 underline">Fermer</button>
+      </div>
     </div>
 
     <!-- VUE 1 : LISTE DE COURSES -->
@@ -856,6 +865,15 @@
     // mode 'product' : dicte le rayon du produit, créé et sélectionné directement
     // mode 'search' : dicte dans la recherche produit, résultats filtrés en direct
     function toggleAisleDictation(mode) {
+      if (isIOS) {
+        const fields = { search: 'searchCatalog', alias: 'prodAlias', aisles: 'newAisleName' };
+        const field = fields[mode] && document.getElementById(fields[mode]);
+        if (field) {
+          field.focus();
+          setAisleVoiceStatus(mode, '🎤 Appuie sur le micro du clavier et dicte.');
+          return;
+        }
+      }
       if (aisleRecognition && aisleRecognitionMode === mode) {
         aisleRecognition.stop();
         return;
@@ -1651,8 +1669,26 @@
     const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+    function submitIosDictation() {
+      const input = document.getElementById('iosDictationInput');
+      const text = input.value.trim();
+      if (!text) return;
+      const lines = addVoiceItems(text);
+      renderVoiceListLines(lines, '🎤 Continue avec le micro du clavier, ou ferme quand tu as fini.');
+      input.value = '';
+      input.focus();
+    }
+
     function toggleVoiceList(restart = false) {
       const btn = document.getElementById('voiceListBtn');
+      if (isIOS && !restart) {
+        const panel = document.getElementById('iosDictation');
+        panel.classList.toggle('hidden');
+        if (!panel.classList.contains('hidden')) {
+          document.getElementById('iosDictationInput').focus();
+        }
+        return;
+      }
       if (voiceListRecognition && !restart) {
         voiceListActive = false;
         voiceListRecognition.stop();
