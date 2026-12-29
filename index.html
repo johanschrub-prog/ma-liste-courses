@@ -150,6 +150,17 @@
           <label class="text-xs text-gray-400">Nom du produit *</label>
           <input id="prodName" type="text" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
         </div>
+        <div>
+          <label class="text-xs text-gray-400">Nom courant (pour la recherche)</label>
+          <div class="flex gap-2">
+            <input id="prodAlias" type="text" placeholder="Ex : Schweppes agrumes, Coca..."
+              class="flex-1 min-w-0 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white">
+            <button type="button" id="prodAliasMicBtn" onclick="toggleAisleDictation('alias')" title="Dicter le nom courant" aria-label="Dicter le nom courant"
+              class="bg-gray-700 hover:bg-gray-600 px-3.5 rounded-xl text-lg">🎤</button>
+          </div>
+          <p id="prodAliasVoiceStatus" class="hidden text-xs text-emerald-300 mt-1"></p>
+          <p class="text-[11px] text-gray-500 mt-1">Le nom que tu utilises au quotidien : la recherche le trouvera aussi sous ce nom.</p>
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="text-xs text-gray-400">Prix (€)</label>
@@ -807,7 +818,7 @@
     let aisleRecognitionMode = null;
 
     function setAisleVoiceStatus(mode, message) {
-      const ids = { product: 'prodAisleVoiceStatus', search: 'searchVoiceStatus', aisles: 'aisleVoiceStatus' };
+      const ids = { product: 'prodAisleVoiceStatus', search: 'searchVoiceStatus', alias: 'prodAliasVoiceStatus', aisles: 'aisleVoiceStatus' };
       const el = document.getElementById(ids[mode] || 'aisleVoiceStatus');
       if (!el) return;
       el.textContent = message || '';
@@ -815,7 +826,7 @@
     }
 
     function setAisleMicVisual(mode, listening) {
-      const ids = { product: 'prodAisleMicBtn', search: 'searchMicBtn', aisles: 'aisleMicBtn' };
+      const ids = { product: 'prodAisleMicBtn', search: 'searchMicBtn', alias: 'prodAliasMicBtn', aisles: 'aisleMicBtn' };
       const btn = document.getElementById(ids[mode] || 'aisleMicBtn');
       if (!btn) return;
       btn.textContent = listening ? '⏹️' : '🎤';
@@ -855,7 +866,9 @@
       aisleRecognition = recognition;
       aisleRecognitionMode = mode;
       setAisleMicVisual(mode, true);
-      setAisleVoiceStatus(mode, mode === 'search' ? '🎤 Écoute… dis le nom du produit.' : '🎤 Écoute… dis le nom du rayon.');
+      setAisleVoiceStatus(mode, mode === 'search' ? '🎤 Écoute… dis le nom du produit.'
+        : mode === 'alias' ? '🎤 Écoute… dis le nom courant du produit.'
+        : '🎤 Écoute… dis le nom du rayon.');
 
       let lastInterim = '';
       let applied = false;
@@ -863,7 +876,10 @@
         const name = cleanAisleName(rawText);
         if (!name || applied) return;
         applied = true;
-        if (mode === 'search') {
+        if (mode === 'alias') {
+          document.getElementById('prodAlias').value = name;
+          setAisleVoiceStatus(mode, `🎤 Nom courant : « ${name} »`);
+        } else if (mode === 'search') {
           document.getElementById('searchCatalog').value = name;
           renderCatalog();
           setAisleVoiceStatus(mode, `🔎 Recherche : « ${name} »`);
@@ -895,6 +911,7 @@
             document.getElementById('searchCatalog').value = cleanAisleName(interim);
             renderCatalog();
           }
+          if (mode === 'alias') document.getElementById('prodAlias').value = cleanAisleName(interim);
           setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
         }
         if (finalText) applyTranscript(finalText);
@@ -1058,6 +1075,7 @@
     function openProductModal(productId = null, prefillBarcode = '', prefillData = null) {
       populateProdAisleSelect('');
       setAisleVoiceStatus('product', '');
+      setAisleVoiceStatus('alias', '');
 
       currentPhotoBase64 = '';
       selectedIcon = '🛍️';
@@ -1074,6 +1092,7 @@
         document.getElementById('modalTitle').innerText = 'Modifier le produit';
         document.getElementById('prodId').value = p.id;
         document.getElementById('prodName').value = p.name;
+        document.getElementById('prodAlias').value = p.alias || '';
         document.getElementById('prodPrice').value = p.price || '';
         document.getElementById('prodPack').value = p.pack || '';
         populateProdAisleSelect(p.aisleId || '');
@@ -1090,6 +1109,7 @@
         document.getElementById('modalTitle').innerText = 'Nouveau produit';
         document.getElementById('prodId').value = '';
         document.getElementById('prodName').value = prefillData?.name || '';
+        document.getElementById('prodAlias').value = prefillData?.alias || '';
         document.getElementById('prodPrice').value = '';
         document.getElementById('prodPack').value = prefillData?.pack || '';
         populateProdAisleSelect(prefillData?.aisleId || '');
@@ -1155,6 +1175,7 @@
       const data = {
         id: id || 'p' + Date.now(),
         name,
+        alias: document.getElementById('prodAlias').value.trim(),
         price: parseFloat(document.getElementById('prodPrice').value) || null,
         pack: document.getElementById('prodPack').value.trim(),
         aisleId: document.getElementById('prodAisle').value,
@@ -1415,7 +1436,7 @@
     function productMatchesSearch(p, terms) {
       if (!terms.length) return true;
       const aisle = aisles.find(a => a.id === p.aisleId);
-      const haystack = normalizeSearchText(`${p.name} ${p.pack || ''} ${aisle ? aisle.name : ''}`);
+      const haystack = normalizeSearchText(`${p.name} ${p.alias || ''} ${p.pack || ''} ${aisle ? aisle.name : ''}`);
       return terms.some(term => haystack.includes(term));
     }
 
@@ -1500,6 +1521,7 @@
               ? `<img src="${p.photo}" class="w-full h-24 object-contain bg-white rounded-xl mb-2 p-1">`
               : `<div class="w-full h-24 bg-gray-900 rounded-xl mb-2 flex items-center justify-center text-4xl">${p.icon || '🛍️'}</div>`}
             <div class="font-medium text-sm truncate">${p.name}</div>
+            ${p.alias ? `<div class="text-[11px] text-emerald-400/90 truncate">dit « ${p.alias} »</div>` : ''}
             <div class="text-xs text-gray-400 truncate">${p.pack || ''} ${p.price ? '· ' + p.price.toFixed(2) + '€' : ''}</div>
             ${unitPrice ? `<div class="text-[10px] text-emerald-400/90 mt-0.5">${unitPrice}</div>` : ''}
           </div>
