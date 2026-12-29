@@ -586,25 +586,19 @@
       const recognition = new SpeechRecognition();
       recognition.lang = 'fr-FR';
       recognition.interimResults = true;
+      recognition.continuous = false;
       recognition.maxAlternatives = 1;
       aisleRecognition = recognition;
       aisleRecognitionMode = mode;
       setAisleMicVisual(mode, true);
       setAisleVoiceStatus(mode, '🎤 Écoute… dis le nom du rayon.');
 
-      recognition.onresult = (event) => {
-        let interim = '';
-        let finalText = '';
-        for (const result of event.results) {
-          if (result.isFinal) finalText += result[0].transcript;
-          else interim += result[0].transcript;
-        }
-        if (interim && !finalText) {
-          setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
-          return;
-        }
-        const name = cleanAisleName(finalText);
-        if (!name) return;
+      let lastInterim = '';
+      let applied = false;
+      const applyTranscript = (rawText) => {
+        const name = cleanAisleName(rawText);
+        if (!name || applied) return;
+        applied = true;
         if (mode === 'product') {
           const result = ensureAisle(name);
           populateProdAisleSelect(result.aisle.id);
@@ -616,6 +610,23 @@
           setAisleVoiceStatus(mode, `🎤 « ${name} » — vérifie l\'orthographe puis appuie sur Ajouter.`);
         }
       };
+      recognition.onresult = (event) => {
+        let interim = '';
+        let finalText = '';
+        // event.results n'est pas toujours itérable selon les navigateurs :
+        // parcourir par index, à partir de resultIndex.
+        for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+          const result = event.results[i];
+          if (result.isFinal) finalText += result[0].transcript;
+          else interim += result[0].transcript;
+        }
+        if (interim) {
+          lastInterim = interim;
+          if (mode === 'aisles') document.getElementById('newAisleName').value = cleanAisleName(interim);
+          setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
+        }
+        if (finalText) applyTranscript(finalText);
+      };
       recognition.onerror = (event) => {
         const messages = {
           'not-allowed': '🎤 Accès au micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, ou tape le nom au clavier.',
@@ -625,10 +636,12 @@
           'network': '🎤 La reconnaissance vocale a besoin d\'une connexion, réessaie.'
         };
         if (event.error !== 'aborted') {
-          setAisleVoiceStatus(mode, messages[event.error] || '🎤 La dictée a échoué, réessaie ou tape le nom au clavier.');
+          setAisleVoiceStatus(mode, (messages[event.error] || '🎤 La dictée a échoué, réessaie ou tape le nom au clavier.') + ` (code : ${event.error})`);
         }
       };
       recognition.onend = () => {
+        // Certains navigateurs terminent sans résultat final : utiliser le dernier texte entendu.
+        if (!applied && lastInterim) applyTranscript(lastInterim);
         setAisleMicVisual(mode, false);
         if (aisleRecognition === recognition) {
           aisleRecognition = null;
