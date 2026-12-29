@@ -869,8 +869,8 @@
       // complètement, sinon Safari iPhone refuse les dictées suivantes.
       const hadActiveDictation = !!(aisleRecognition || voiceListRecognition);
       voiceListActive = false;
-      if (voiceListRecognition) { try { voiceListRecognition.abort(); } catch (e) {} voiceListRecognition = null; }
-      if (aisleRecognition) { try { aisleRecognition.abort(); } catch (e) {} aisleRecognition = null; }
+      if (voiceListRecognition) { try { voiceListRecognition.stop(); } catch (e) {} voiceListRecognition = null; }
+      if (aisleRecognition) { try { aisleRecognition.stop(); } catch (e) {} aisleRecognition = null; }
 
       const recognition = new SpeechRecognition();
       recognition.lang = 'fr-FR';
@@ -950,7 +950,6 @@
           aisleRecognition = null;
           aisleRecognitionMode = null;
         }
-        try { recognition.abort(); } catch (e) {}
       };
       try {
         // Laisser Safari libérer le micro avant de redémarrer une dictée.
@@ -1648,7 +1647,7 @@
         return;
       }
       if (!restart && aisleRecognition) {
-        try { aisleRecognition.abort(); } catch (e) {}
+        try { aisleRecognition.stop(); } catch (e) {}
         aisleRecognition = null;
         aisleRecognitionMode = null;
       }
@@ -1712,7 +1711,6 @@
           }
         }
         voiceListRecognition = null;
-        try { recognition.abort(); } catch (e) {}
         if (voiceListActive && isIOS) {
           renderVoiceListLines([{ ok: true, label: '🎤 Le micro ne répond plus. Ferme et rouvre l\'application, puis réessaie.' }]);
         }
@@ -1737,10 +1735,10 @@
     // où la relance automatique pourrait sinon continuer en arrière-plan).
     function stopAllDictation() {
       voiceListActive = false;
-      if (voiceListRecognition) { try { voiceListRecognition.abort(); } catch (e) {} voiceListRecognition = null; }
+      if (voiceListRecognition) { try { voiceListRecognition.stop(); } catch (e) {} voiceListRecognition = null; }
       if (aisleRecognition) {
         const mode = aisleRecognitionMode;
-        try { aisleRecognition.abort(); } catch (e) {}
+        try { aisleRecognition.stop(); } catch (e) {}
         aisleRecognition = null;
         aisleRecognitionMode = null;
         if (mode) setAisleMicVisual(mode, false);
