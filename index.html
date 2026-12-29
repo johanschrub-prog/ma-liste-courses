@@ -1595,6 +1595,15 @@
       openProductModal(null, '', { name });
     }
 
+    let voiceListHideTimer = null;
+    function closeVoiceListResult() {
+      const box = document.getElementById('voiceListResult');
+      box.classList.add('hidden');
+      box.dataset.lines = '[]';
+      box.innerHTML = '';
+      clearTimeout(voiceListHideTimer);
+    }
+
     function renderVoiceListLines(lines, listeningText) {
       const box = document.getElementById('voiceListResult');
       box.classList.remove('hidden');
@@ -1602,6 +1611,7 @@
       const all = previous.concat(lines);
       box.dataset.lines = JSON.stringify(all);
       box.innerHTML =
+        `<div class="flex justify-end"><button onclick="closeVoiceListResult()" class="text-gray-400 hover:text-white text-lg leading-none px-1" aria-label="Fermer le récapitulatif de dictée">&times;</button></div>` +
         (listeningText ? `<div class="text-emerald-300">🎤 ${listeningText}</div>` : '') +
         all.map(line => line.ok
           ? `<div>${line.label}</div>`
@@ -1650,6 +1660,12 @@
         btn.textContent = '🎤 Dicter ma liste';
         btn.classList.replace('bg-red-600', 'bg-emerald-600');
         renderVoiceListLines([], '');
+        // L'encadré se referme tout seul après quelques secondes,
+        // sauf s'il reste un produit introuvable à créer.
+        clearTimeout(voiceListHideTimer);
+        if (!voiceUnmatched.length) {
+          voiceListHideTimer = setTimeout(closeVoiceListResult, 6000);
+        }
       };
       try { recognition.start(); } catch (e) { voiceListRecognition = null; }
     }
