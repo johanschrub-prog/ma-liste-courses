@@ -42,6 +42,14 @@
     🔎 Recherche du produit en ligne...
   </div>
 
+  <!-- Barre de synchronisation foyer -->
+  <div class="max-w-2xl mx-auto px-4 pt-3">
+    <div class="bg-gray-800 border border-gray-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+      <span id="syncStatus" class="text-xs text-gray-300">☁️ Synchronisation non configurée</span>
+      <button onclick="openSyncModal()" class="text-xs bg-gray-700 hover:bg-gray-600 text-white px-2.5 py-1.5 rounded-lg shrink-0">👨‍👩‍👧 Foyer</button>
+    </div>
+  </div>
+
   <!-- Main Content -->
   <main class="p-4 max-w-2xl mx-auto">
     <!-- VUE 1 : LISTE DE COURSES -->
@@ -187,6 +195,28 @@
       <div class="flex gap-2 pt-2">
         <button id="btnDeleteProd" onclick="deleteProduct()" class="hidden bg-red-600/20 text-red-400 border border-red-600/40 px-4 py-2 rounded-xl text-sm">Supprimer</button>
         <button onclick="saveProduct()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Synchronisation foyer -->
+  <div id="syncModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h2 class="text-lg font-bold">☁️ Liste partagée du foyer</h2>
+        <button onclick="closeSyncModal()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+      <p class="text-sm text-gray-300">Choisis un <b>code de foyer</b> (au moins 6 caractères, facile à retenir mais pas évident à deviner) et saisis <b>le même code</b> sur l'autre téléphone. Ensuite, tout se synchronise automatiquement et en direct : produits, liste, rayons, tickets et historique des prix. Les cartes de fidélité restent sur chaque téléphone.</p>
+      <p class="text-xs text-amber-300">⚠️ Active d'abord la synchronisation sur le téléphone qui contient déjà tes produits et ta liste : c'est lui qui enverra les données. Sur l'autre téléphone, la liste partagée remplacera les données locales.</p>
+      <div>
+        <label class="text-xs text-gray-400">Code de foyer</label>
+        <input id="syncCodeInput" type="text" autocomplete="off" placeholder="Ex : courses-maison-2026"
+          class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2.5 text-white">
+      </div>
+      <p id="syncModalStatus" class="hidden text-xs text-emerald-300"></p>
+      <div class="flex gap-2">
+        <button id="btnDisableSync" onclick="disableSync()" class="hidden bg-red-600/20 text-red-400 border border-red-600/40 px-3 py-2.5 rounded-xl text-sm">Désactiver</button>
+        <button onclick="activateSync()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Activer la synchronisation</button>
       </div>
     </div>
   </div>
@@ -362,7 +392,222 @@
       localStorage.setItem('courses_cards', JSON.stringify(loyaltyCards));
       localStorage.setItem('courses_receipts', JSON.stringify(receipts));
       localStorage.setItem('courses_price_history', JSON.stringify(priceHistory));
+      scheduleSyncPush();
     }
+
+    // --- SYNCHRONISATION FOYER (Supabase, automatique et en direct) ---
+    // Même projet Supabase que stock-central ; une ligne par foyer dans stockcentral_sync.
+    // Le code de foyer n'est stocké que sur chaque téléphone, jamais dans le code source.
+    const SYNC_SUPABASE_URL = 'https://ruliocancqpgrxmwxmzx.supabase.co';
+    const SYNC_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ1bGlvY2FuY3FwZ3J4bXd4bXp4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTMxMDA4NjQsImV4cCI6MjEwODY3Njg2NH0.Yx68tyvaU1fLXhtN4Wfp-B8pMOktp7w8tE6v7Pn22do';
+    let syncCode = localStorage.getItem('courses_sync_code') || '';
+    let syncRowId = '';
+    let syncLastVersion = 0;
+    let syncDirty = false;
+    let syncPushTimer = null;
+    let syncPollTimer = null;
+    let applyingRemote = false;
+    const syncDeviceId = (() => {
+      let id = localStorage.getItem('courses_device_id');
+      if (!id) { id = 'tel-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('courses_device_id', id); }
+      return id;
+    })();
+
+    function setSyncStatus(text) {
+      const el = document.getElementById('syncStatus');
+      if (el) el.textContent = text;
+    }
+
+    function syncHeaders(extra = {}) {
+      return {
+        'apikey': SYNC_SUPABASE_ANON_KEY,
+        'Authorization': `Bearer ${SYNC_SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+        ...extra
+      };
+    }
+
+    async function syncRowIdForCode(code) {
+      const normalized = code.trim().toLowerCase();
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('courses-foyer:' + normalized));
+        const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+        return 'courses_' + hex.slice(0, 40);
+      } catch (e) {
+        let h = 5381;
+        for (const c of normalized) h = ((h << 5) + h + c.charCodeAt(0)) >>> 0;
+        return 'courses_' + h.toString(16);
+      }
+    }
+
+    function sharedDataSnapshot() {
+      return { aisles, products, shoppingList, receipts, priceHistory };
+    }
+
+    async function fetchSyncRow() {
+      const res = await fetch(`${SYNC_SUPABASE_URL}/rest/v1/stockcentral_sync?id=eq.${encodeURIComponent(syncRowId)}&select=payload,updated_at`, {
+        headers: syncHeaders(), cache: 'no-store'
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const rows = await res.json();
+      return rows && rows[0] ? rows[0] : null;
+    }
+
+    async function pushSyncNow() {
+      if (!syncCode || !syncRowId || applyingRemote) return false;
+      const payload = { version: 1, updatedAt: Date.now(), deviceId: syncDeviceId, data: sharedDataSnapshot() };
+      setSyncStatus('☁️ Envoi en cours…');
+      try {
+        const res = await fetch(`${SYNC_SUPABASE_URL}/rest/v1/stockcentral_sync`, {
+          method: 'POST',
+          headers: syncHeaders({ 'Prefer': 'resolution=merge-duplicates,return=representation' }),
+          body: JSON.stringify({ id: syncRowId, payload, updated_at: new Date(payload.updatedAt).toISOString() })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        syncLastVersion = payload.updatedAt;
+        syncDirty = false;
+        const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        setSyncStatus(`☁️ Synchronisé à ${heure}`);
+        return true;
+      } catch (e) {
+        syncDirty = true;
+        setSyncStatus('⚠️ Synchro en attente (hors ligne ?), nouvel essai automatique');
+        return false;
+      }
+    }
+
+    function scheduleSyncPush() {
+      if (!syncCode || applyingRemote) return;
+      syncDirty = true;
+      clearTimeout(syncPushTimer);
+      syncPushTimer = setTimeout(pushSyncNow, 700);
+    }
+
+    function applyRemoteData(payload) {
+      const data = payload && payload.data;
+      if (!data) return;
+      applyingRemote = true;
+      try {
+        if (Array.isArray(data.aisles)) aisles = data.aisles;
+        if (Array.isArray(data.products)) products = data.products;
+        if (Array.isArray(data.shoppingList)) shoppingList = data.shoppingList;
+        if (Array.isArray(data.receipts)) receipts = data.receipts;
+        if (data.priceHistory && typeof data.priceHistory === 'object') priceHistory = data.priceHistory;
+        localStorage.setItem('courses_aisles', JSON.stringify(aisles));
+        localStorage.setItem('courses_products', JSON.stringify(products));
+        localStorage.setItem('courses_list', JSON.stringify(shoppingList));
+        localStorage.setItem('courses_receipts', JSON.stringify(receipts));
+        localStorage.setItem('courses_price_history', JSON.stringify(priceHistory));
+        syncLastVersion = payload.updatedAt || syncLastVersion;
+        renderList();
+        renderCatalog();
+        renderAisles();
+        renderHistory();
+      } finally {
+        applyingRemote = false;
+      }
+    }
+
+    async function pollSync() {
+      if (!syncCode || !syncRowId) return;
+      if (syncDirty) { await pushSyncNow(); return; }
+      try {
+        const row = await fetchSyncRow();
+        const payload = row && row.payload;
+        if (payload && payload.updatedAt > syncLastVersion && payload.deviceId !== syncDeviceId) {
+          applyRemoteData(payload);
+          const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+          setSyncStatus(`☁️ Mise à jour reçue à ${heure}`);
+        }
+      } catch (e) {
+        setSyncStatus('⚠️ Synchro interrompue, nouvel essai automatique');
+      }
+    }
+
+    async function initSync() {
+      if (!syncCode) { setSyncStatus('☁️ Synchronisation non configurée — appuie sur Foyer pour partager la liste'); return; }
+      syncRowId = await syncRowIdForCode(syncCode);
+      setSyncStatus('☁️ Connexion à la liste partagée…');
+      try {
+        const row = await fetchSyncRow();
+        const payload = row && row.payload;
+        if (payload && payload.data) {
+          // Au démarrage, la version en ligne fait foi si elle est plus récente que notre dernier envoi connu.
+          if ((payload.updatedAt || 0) > syncLastVersion && payload.deviceId !== syncDeviceId) applyRemoteData(payload);
+          else syncLastVersion = Math.max(syncLastVersion, payload.updatedAt || 0);
+          setSyncStatus('☁️ Liste partagée connectée');
+        } else {
+          await pushSyncNow();
+        }
+      } catch (e) {
+        setSyncStatus('⚠️ Synchro en attente (hors ligne ?), nouvel essai automatique');
+        syncDirty = true;
+      }
+      clearInterval(syncPollTimer);
+      syncPollTimer = setInterval(pollSync, 4000);
+    }
+
+    function openSyncModal() {
+      document.getElementById('syncCodeInput').value = syncCode;
+      document.getElementById('btnDisableSync').classList.toggle('hidden', !syncCode);
+      const status = document.getElementById('syncModalStatus');
+      status.classList.add('hidden');
+      document.getElementById('syncModal').classList.remove('hidden');
+    }
+
+    function closeSyncModal() {
+      document.getElementById('syncModal').classList.add('hidden');
+    }
+
+    async function activateSync() {
+      const code = document.getElementById('syncCodeInput').value.trim();
+      const status = document.getElementById('syncModalStatus');
+      const show = (msg) => { status.textContent = msg; status.classList.remove('hidden'); };
+      if (code.length < 6) { show('⚠️ Choisis un code d\'au moins 6 caractères.'); return; }
+      show('☁️ Connexion…');
+      const previousCode = syncCode;
+      syncCode = code;
+      syncRowId = await syncRowIdForCode(code);
+      try {
+        const row = await fetchSyncRow();
+        const payload = row && row.payload;
+        if (payload && payload.data && payload.deviceId !== syncDeviceId) {
+          if (!confirm('Une liste partagée existe déjà avec ce code.\n\nElle remplacera les produits, la liste, les rayons, les tickets et l\'historique de ce téléphone (tes cartes de fidélité sont conservées). Continuer ?')) {
+            syncCode = previousCode;
+            syncRowId = previousCode ? await syncRowIdForCode(previousCode) : '';
+            show('Activation annulée.');
+            return;
+          }
+          localStorage.setItem('courses_sync_code', code);
+          applyRemoteData(payload);
+          show('✅ Liste partagée récupérée sur ce téléphone.');
+        } else {
+          localStorage.setItem('courses_sync_code', code);
+          const ok = await pushSyncNow();
+          show(ok ? '✅ Liste partagée créée. Saisis le même code sur l\'autre téléphone.' : '⚠️ Envoi impossible pour le moment, il repartira automatiquement.');
+        }
+        clearInterval(syncPollTimer);
+        syncPollTimer = setInterval(pollSync, 4000);
+        setTimeout(closeSyncModal, 1600);
+      } catch (e) {
+        syncCode = previousCode;
+        show('⚠️ Connexion impossible (hors ligne ?). Réessaie avec du réseau.');
+      }
+    }
+
+    function disableSync() {
+      if (!confirm('Désactiver la synchronisation sur ce téléphone ? Tes données locales sont conservées, mais elles ne seront plus partagées.')) return;
+      syncCode = '';
+      syncRowId = '';
+      syncDirty = false;
+      localStorage.removeItem('courses_sync_code');
+      clearInterval(syncPollTimer);
+      setSyncStatus('☁️ Synchronisation non configurée — appuie sur Foyer pour partager la liste');
+      closeSyncModal();
+    }
+
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollSync(); });
+    window.addEventListener('online', pollSync);
 
     // --- CALCUL PRIX AU KG / AU LITRE ---
     function getUnitPriceText(price, packText) {
@@ -1749,6 +1994,7 @@
 
     // Init
     renderList();
+    initSync();
   </script>
 </body>
 </html>
