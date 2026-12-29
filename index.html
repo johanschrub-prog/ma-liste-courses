@@ -204,6 +204,17 @@
     </div>
   </div>
 
+  <!-- Modal Zoom photo produit (appui long) -->
+  <div id="photoZoomModal" class="fixed inset-0 bg-black/90 z-[60] hidden flex-col items-center justify-center p-4" onclick="closePhotoZoom()">
+    <button class="absolute top-4 right-4 text-white text-3xl bg-gray-800/80 rounded-full w-11 h-11" aria-label="Fermer">&times;</button>
+    <div id="photoZoomContent" class="max-w-full max-h-[82vh] overflow-auto rounded-2xl" onclick="event.stopPropagation()">
+      <img id="photoZoomImg" class="max-w-full max-h-[82vh] object-contain bg-white rounded-2xl cursor-zoom-in" onclick="togglePhotoZoomScale(this)">
+      <div id="photoZoomIcon" class="hidden w-64 h-64 bg-gray-800 rounded-2xl items-center justify-center text-9xl"></div>
+    </div>
+    <div id="photoZoomCaption" class="text-center mt-4 text-white font-semibold"></div>
+    <div class="text-center text-xs text-gray-400 mt-1">Appuie sur la photo pour zoomer davantage, ailleurs pour fermer</div>
+  </div>
+
   <!-- Modal Synchronisation foyer -->
   <div id="syncModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 border border-gray-700">
@@ -1288,7 +1299,7 @@
               ${items.map(({ item, product }) => {
                 const unitPrice = getUnitPriceText(product.price, product.pack);
                 return `
-                  <div onclick="toggleCheck('${product.id}')"
+                  <div data-product-id="${product.id}" onclick="toggleCheck('${product.id}')"
                     class="relative rounded-2xl p-3 border transition cursor-pointer flex flex-col justify-between min-h-[115px]
                     ${item.checked ? 'bg-gray-800/40 border-gray-800 opacity-50' : 'bg-gray-800 border-gray-700 hover:border-emerald-500'}">
                     <div class="flex justify-between items-start gap-1">
@@ -1330,13 +1341,159 @@
       container.innerHTML = html;
     }
 
+    // --- RECHERCHE AVEC SYNONYMES (marques -> sous-marques / génériques) ---
+    const SEARCH_SYNONYMS = [
+      ['coca', 'coca-cola', 'cola'],
+      ['schweppes', 'tonic', 'indian tonic', 'soda tonic'],
+      ['orangina', 'soda orange', 'boisson orange gazeuse', 'orange gazeuse'],
+      ['fanta', 'soda orange', 'orange gazeuse'],
+      ['sprite', '7up', '7 up', 'limonade', 'soda citron', 'citron gazeux'],
+      ['perrier', 'badoit', 'san pellegrino', 'eau gazeuse', 'eau petillante', 'eau pétillante'],
+      ['evian', 'volvic', 'cristalline', 'vittel', 'eau minerale', 'eau minérale', 'eau de source'],
+      ['nutella', 'pate a tartiner', 'pâte à tartiner', 'tartiner chocolat', 'chocolat noisette'],
+      ['kleenex', 'mouchoirs', 'mouchoir'],
+      ['sopalin', 'essuie-tout', 'essuie tout', 'papier absorbant'],
+      ['pampers', 'couches', 'couche'],
+      ['dash', 'ariel', 'skip', 'lessive'],
+      ['mir', 'paic', 'liquide vaisselle', 'produit vaisselle'],
+      ['haribo', 'bonbons', 'bonbon'],
+      ['pringles', 'chips'],
+      ['kronenbourg', 'heineken', '1664', 'biere', 'bière', 'blonde'],
+      ['ricard', 'pastis', 'anise', 'anisé'],
+      ['nescafe', 'nescafé', 'cafe soluble', 'café soluble'],
+      ['senseo', 'dosettes cafe', 'dosettes café'],
+      ['cif', 'creme a recurer', 'crème à récurer', 'nettoyant menager', 'nettoyant ménager'],
+      ['ajax', 'nettoyant sol', 'produit sol'],
+      ['dove', 'gel douche', 'savon'],
+      ['colgate', 'signal', 'dentifrice'],
+      ['gillette', 'rasoirs', 'rasoir', 'lames'],
+      ['always', 'serviettes hygieniques', 'serviettes hygiéniques', 'protege-slip', 'protège-slip'],
+      ['cotons-tiges', 'cotons tiges', 'batonnets ouates', 'bâtonnets ouatés'],
+      ['benco', 'nesquik', 'chocolat en poudre', 'cacao'],
+      ['kelloggs', "kellogg's", 'corn flakes', 'cereales', 'céréales'],
+      ['lu', 'prince', 'biscuits', 'gateaux', 'gâteaux'],
+      ['milka', 'lindt', 'chocolat'],
+      ['bonduelle', 'conserve legumes', 'conserve légumes', 'legumes en conserve'],
+      ['panzani', 'barilla', 'pates', 'pâtes', 'spaghetti', 'penne'],
+      ['lustucru', 'riz'],
+      ['president', 'président', 'elle et vire', 'beurre', 'creme fraiche', 'crème fraîche'],
+      ['danone', 'yaourt', 'yaourts'],
+      ['tropicana', 'jus orange', "jus d'orange"],
+      ['teisseire', 'sirop'],
+      ['maille', 'moutarde'],
+      ['heinz', 'ketchup'],
+      ['bonne maman', 'confiture'],
+      ['st hubert', 'saint hubert', 'margarine'],
+      ['fleury michon', 'jambon'],
+      ['herta', 'saucisses', 'knacki'],
+      ['findus', 'surgeles', 'surgelés', 'poisson pane', 'poisson pané']
+    ];
+
+    function normalizeSearchText(text) {
+      return (text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    // Termes élargis pour une recherche : la requête + ses synonymes connus
+    function expandedSearchTerms(query) {
+      const q = normalizeSearchText(query);
+      if (!q) return { terms: [], synonymsUsed: [] };
+      const terms = new Set([q]);
+      const synonymsUsed = [];
+      for (const group of SEARCH_SYNONYMS) {
+        const normalizedGroup = group.map(normalizeSearchText);
+        const matched = normalizedGroup.some(term =>
+          term === q || term.includes(q) || q.includes(term) ||
+          (q.length >= 3 && term.startsWith(q)));
+        if (matched) {
+          normalizedGroup.forEach(term => { if (term !== q) { terms.add(term); synonymsUsed.push(term); } });
+        }
+      }
+      return { terms: [...terms], synonymsUsed };
+    }
+
+    function productMatchesSearch(p, terms) {
+      if (!terms.length) return true;
+      const aisle = aisles.find(a => a.id === p.aisleId);
+      const haystack = normalizeSearchText(`${p.name} ${p.pack || ''} ${aisle ? aisle.name : ''}`);
+      return terms.some(term => haystack.includes(term));
+    }
+
+    // --- ZOOM PHOTO PRODUIT (appui long) ---
+    function openPhotoZoom(productId) {
+      const p = products.find(x => x.id === productId);
+      if (!p) return;
+      const modal = document.getElementById('photoZoomModal');
+      const img = document.getElementById('photoZoomImg');
+      const icon = document.getElementById('photoZoomIcon');
+      if (p.photo) {
+        img.src = p.photo;
+        img.style.transform = '';
+        img.classList.remove('hidden');
+        icon.classList.add('hidden');
+        icon.classList.remove('flex');
+      } else {
+        img.classList.add('hidden');
+        icon.textContent = p.icon || '🛍️';
+        icon.classList.remove('hidden');
+        icon.classList.add('flex');
+      }
+      document.getElementById('photoZoomCaption').textContent =
+        p.name + (p.pack ? ` · ${p.pack}` : '') + (p.price ? ` · ${p.price.toFixed(2)} €` : '');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closePhotoZoom() {
+      const modal = document.getElementById('photoZoomModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function togglePhotoZoomScale(img) {
+      const zoomed = img.style.transform === 'scale(2)';
+      img.style.transform = zoomed ? '' : 'scale(2)';
+      img.style.transformOrigin = 'center';
+      img.classList.toggle('cursor-zoom-in', zoomed);
+      img.classList.toggle('cursor-zoom-out', !zoomed);
+    }
+
+    // Appui long (500 ms) sur une carte produit : zoom photo, sans déclencher le clic
+    let longPressTimer = null;
+    let suppressClickUntil = 0;
+    function startLongPress(event) {
+      const card = event.target.closest ? event.target.closest('[data-product-id]') : null;
+      if (!card) return;
+      const productId = card.getAttribute('data-product-id');
+      clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => {
+        suppressClickUntil = Date.now() + 700;
+        if (navigator.vibrate) navigator.vibrate(30);
+        openPhotoZoom(productId);
+      }, 500);
+    }
+    function cancelLongPress() { clearTimeout(longPressTimer); }
+    document.addEventListener('touchstart', startLongPress, { passive: true });
+    document.addEventListener('touchend', cancelLongPress);
+    document.addEventListener('touchmove', cancelLongPress, { passive: true });
+    document.addEventListener('mousedown', startLongPress);
+    document.addEventListener('mouseup', cancelLongPress);
+    document.addEventListener('contextmenu', (event) => {
+      if (event.target.closest && event.target.closest('[data-product-id]')) event.preventDefault();
+    });
+    document.addEventListener('click', (event) => {
+      if (Date.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+
     // --- CATALOGUE ---
     function renderCatalogCard(p) {
       const listItem = shoppingList.find(i => i.productId === p.id);
       const qty = listItem ? (listItem.qty || 1) : 0;
       const unitPrice = getUnitPriceText(p.price, p.pack);
       return `
-        <div class="bg-gray-800 border ${qty > 0 ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
+        <div data-product-id="${p.id}" class="bg-gray-800 border ${qty > 0 ? 'border-emerald-500' : 'border-gray-700'} rounded-2xl p-3 flex flex-col justify-between">
           <div onclick="changeQty('${p.id}', 1)" class="cursor-pointer">
             ${p.photo
               ? `<img src="${p.photo}" class="w-full h-24 object-contain bg-white rounded-xl mb-2 p-1">`
@@ -1362,17 +1519,21 @@
     }
 
     function renderCatalog() {
-      const q = document.getElementById('searchCatalog').value.toLowerCase();
-      const filtered = products.filter(p => p.name.toLowerCase().includes(q));
+      const q = document.getElementById('searchCatalog').value;
+      const { terms, synonymsUsed } = expandedSearchTerms(q);
+      const filtered = products.filter(p => productMatchesSearch(p, terms));
       const grid = document.getElementById('catalogGrid');
 
       if (filtered.length === 0) {
-        grid.innerHTML = `<div class="text-center text-gray-500 py-8">Aucun produit trouvé.</div>`;
+        grid.innerHTML = `<div class="text-center text-gray-500 py-8">Aucun produit trouvé${q.trim() ? ` pour « ${q.trim()} »` : ''}.</div>`;
         return;
       }
 
       aisles.sort((a, b) => a.order - b.order);
       let html = '';
+      if (q.trim() && synonymsUsed.length) {
+        html += `<div class="text-xs text-gray-400">🔎 Résultats pour « ${q.trim()} » et ses équivalents (${[...new Set(synonymsUsed)].slice(0, 4).join(', ')}…)</div>`;
+      }
 
       aisles.forEach(aisle => {
         const aisleProducts = filtered.filter(p => p.aisleId === aisle.id);
