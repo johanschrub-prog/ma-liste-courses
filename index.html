@@ -1619,9 +1619,17 @@
         ).join('');
     }
 
-    function toggleVoiceList() {
+    let voiceListActive = false;
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    function toggleVoiceList(restart = false) {
       const btn = document.getElementById('voiceListBtn');
-      if (voiceListRecognition) { voiceListRecognition.stop(); return; }
+      if (voiceListRecognition && !restart) {
+        voiceListActive = false;
+        voiceListRecognition.stop();
+        return;
+      }
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
         renderVoiceListLines([{ ok: true, label: '🎤 La dictée vocale n\'est pas disponible sur ce navigateur.' }]);
@@ -1630,12 +1638,17 @@
       const recognition = new SpeechRecognition();
       recognition.lang = 'fr-FR';
       recognition.interimResults = true;
-      recognition.continuous = true;
+      // Safari iPhone ne gère pas le mode continu : on relance l'écoute
+      // automatiquement à chaque fin de phrase (voir onend).
+      recognition.continuous = !isIOS;
       recognition.maxAlternatives = 1;
       voiceListRecognition = recognition;
-      voiceUnmatched = [];
-      const box = document.getElementById('voiceListResult');
-      box.dataset.lines = '[]';
+      voiceListActive = true;
+      if (!restart) {
+        voiceUnmatched = [];
+        const box = document.getElementById('voiceListResult');
+        box.dataset.lines = '[]';
+      }
       btn.textContent = '⏹️ Arrêter la dictée';
       btn.classList.replace('bg-emerald-600', 'bg-red-600');
       renderVoiceListLines([], 'Écoute… dis tes produits et les quantités.');
@@ -1651,12 +1664,24 @@
         if (interim) renderVoiceListLines([], `Écoute… « ${interim.trim()} »`);
       };
       recognition.onerror = (event) => {
-        if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          voiceListActive = false;
+          renderVoiceListLines([{ ok: true, label: isIOS
+            ? '🎤 Micro refusé. Sur iPhone : Réglages, Safari, Microphone, puis Autoriser. Vérifie aussi que tu es bien dans Safari ou l\'icône de l\'écran d\'accueil.'
+            : '🎤 Micro refusé. Autorise le micro pour ce site dans les réglages du navigateur.' }]);
+        } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
           renderVoiceListLines([{ ok: true, label: `🎤 Dictée interrompue (${event.error}). Appuie sur le bouton pour recommencer.` }]);
         }
       };
       recognition.onend = () => {
         voiceListRecognition = null;
+        // iPhone : relancer l'écoute tant que l'utilisatrice n'a pas arrêté,
+        // pour enchaîner les produits comme en mode continu.
+        if (voiceListActive && isIOS) {
+          setTimeout(() => { if (voiceListActive) toggleVoiceList(true); }, 350);
+          return;
+        }
+        voiceListActive = false;
         btn.textContent = '🎤 Dicter ma liste';
         btn.classList.replace('bg-red-600', 'bg-emerald-600');
         renderVoiceListLines([], '');
@@ -1667,7 +1692,10 @@
           voiceListHideTimer = setTimeout(closeVoiceListResult, 6000);
         }
       };
-      try { recognition.start(); } catch (e) { voiceListRecognition = null; }
+      try { recognition.start(); } catch (e) {
+        voiceListRecognition = null;
+        if (restart && voiceListActive) setTimeout(() => { if (voiceListActive) toggleVoiceList(true); }, 600);
+      }
     }
 
     // --- CATALOGUE ---
