@@ -1693,14 +1693,26 @@
         }
       };
       recognition.onend = () => {
-        voiceListRecognition = null;
-        // iPhone : relancer l'écoute tant que l'utilisatrice n'a pas arrêté,
-        // pour enchaîner les produits comme en mode continu.
-        try { recognition.abort(); } catch (e) {}
-        if (voiceListActive && isIOS && voiceListFailures < 4) {
-          setTimeout(() => { if (voiceListActive) toggleVoiceList(true); }, 900);
-          return;
+        // iPhone : relancer immédiatement la MÊME reconnaissance, sans abort
+        // ni délai, sinon Safari refuse de rouvrir le micro sans nouveau tap.
+        if (voiceListActive && isIOS && voiceListFailures < 6) {
+          try {
+            recognition.start();
+            voiceListRecognition = recognition;
+            return;
+          } catch (e) {
+            voiceListFailures += 1;
+            setTimeout(() => {
+              if (!voiceListActive) return;
+              try { recognition.start(); voiceListRecognition = recognition; }
+              catch (e2) { toggleVoiceList(true); }
+            }, 300);
+            voiceListRecognition = recognition;
+            return;
+          }
         }
+        voiceListRecognition = null;
+        try { recognition.abort(); } catch (e) {}
         if (voiceListActive && isIOS) {
           renderVoiceListLines([{ ok: true, label: '🎤 Le micro ne répond plus. Ferme et rouvre l\'application, puis réessaie.' }]);
         }
