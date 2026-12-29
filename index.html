@@ -52,6 +52,15 @@
 
   <!-- Main Content -->
   <main class="p-4 max-w-2xl mx-auto">
+    <!-- Dictée de la liste à la volée -->
+    <div class="mb-4 space-y-2">
+      <button id="voiceListBtn" onclick="toggleVoiceList()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-3 rounded-2xl text-base">
+        🎤 Dicter ma liste
+      </button>
+      <p class="text-[11px] text-gray-500 text-center">Ex : « deux lait, un pain, trois coca et un Schweppes » — appuie à nouveau pour arrêter.</p>
+      <div id="voiceListResult" class="hidden bg-gray-800 border border-gray-700 rounded-2xl p-3 text-sm space-y-1.5"></div>
+    </div>
+
     <!-- VUE 1 : LISTE DE COURSES -->
     <section id="view-list" class="space-y-6"></section>
 
@@ -1189,7 +1198,8 @@
         products[idx] = data;
       } else {
         products.push(data);
-        changeQty(data.id, 1);
+        changeQty(data.id, pendingCreateQty || 1);
+        pendingCreateQty = 0;
       }
       saveData();
       closeProductModal();
@@ -1508,6 +1518,141 @@
         event.stopPropagation();
       }
     }, true);
+
+    // --- DICTÉE DE LA LISTE À LA VOLÉE ---
+    let voiceListRecognition = null;
+    let voiceUnmatched = [];
+    let pendingCreateQty = 0;
+    const VOICE_NUMBERS = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12 };
+
+    // « deux lait, 3 coca, pain x2, une bouteille de Schweppes » -> [{name, qty}]
+    function parseVoiceList(text) {
+      const segments = (text || '')
+        .split(/[,;]|\bet\b|\bpuis\b|\bensuite\b/i)
+        .map(x => x.trim()).filter(Boolean);
+      const items = [];
+      for (const segment of segments) {
+        let rest = ' ' + segment.toLowerCase() + ' ';
+        let qty = 1;
+        let m = rest.match(/\bx\s*(\d+)\b/) || rest.match(/\b(\d+)\s*fois\b/);
+        if (m) { qty = parseInt(m[1], 10); rest = rest.replace(m[0], ' '); }
+        m = rest.trim().match(/^(\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze)\b\s*/);
+        if (m) {
+          qty = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : VOICE_NUMBERS[m[1]];
+          rest = ' ' + rest.trim().slice(m[0].length) + ' ';
+        }
+        rest = rest
+          .replace(/\b(bouteilles?|paquets?|boites?|boîtes?|packs?|briques?|pots?|sachets?|tubes?|rouleaux?|canettes?)\s+(de\s+|d')/g, ' ')
+          .replace(/^\s*(du|de la|des|de|le|la|les|l')\s+/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+        if (rest) items.push({ name: rest, qty: Math.max(1, qty || 1) });
+      }
+      return items;
+    }
+
+    function findProductForVoice(name) {
+      const q = normalizeSearchText(name);
+      if (!q) return null;
+      let best = null;
+      const consider = (p, score) => { if (!best || score > best.score) best = { product: p, score }; };
+      for (const p of products) {
+        const pname = normalizeSearchText(p.name);
+        const palias = normalizeSearchText(p.alias || '');
+        if (pname === q || (palias && palias === q)) consider(p, 100);
+        else if (palias && (palias.includes(q) || q.includes(palias))) consider(p, 80);
+        else if (pname.includes(q) || q.includes(pname)) consider(p, 70);
+      }
+      if (best) return best.product;
+      const { terms } = expandedSearchTerms(name);
+      const synonymMatches = products.filter(p => productMatchesSearch(p, terms));
+      return synonymMatches.length ? synonymMatches[0] : null;
+    }
+
+    function addVoiceItems(text) {
+      const items = parseVoiceList(text);
+      const lines = [];
+      for (const item of items) {
+        const product = findProductForVoice(item.name);
+        if (product) {
+          const existing = shoppingList.find(i => i.productId === product.id);
+          if (existing) { existing.qty = (existing.qty || 1) + item.qty; existing.checked = false; }
+          else shoppingList.push({ productId: product.id, qty: item.qty, checked: false });
+          lines.push({ ok: true, label: `✅ x${item.qty} ${product.name}${product.alias ? ` (dit « ${product.alias} »)` : ''}` });
+        } else {
+          voiceUnmatched.push(item);
+          lines.push({ ok: false, label: `❓ « ${item.name} » x${item.qty} introuvable`, unmatchedIndex: voiceUnmatched.length - 1 });
+        }
+      }
+      if (items.length) { saveData(); renderList(); renderCatalog(); }
+      return lines;
+    }
+
+    function createVoiceProduct(index) {
+      const item = voiceUnmatched[index];
+      if (!item) return;
+      pendingCreateQty = item.qty;
+      const name = item.name.charAt(0).toUpperCase() + item.name.slice(1);
+      openProductModal(null, '', { name });
+    }
+
+    function renderVoiceListLines(lines, listeningText) {
+      const box = document.getElementById('voiceListResult');
+      box.classList.remove('hidden');
+      const previous = box.dataset.lines ? JSON.parse(box.dataset.lines) : [];
+      const all = previous.concat(lines);
+      box.dataset.lines = JSON.stringify(all);
+      box.innerHTML =
+        (listeningText ? `<div class="text-emerald-300">🎤 ${listeningText}</div>` : '') +
+        all.map(line => line.ok
+          ? `<div>${line.label}</div>`
+          : `<div class="flex items-center justify-between gap-2"><span>${line.label}</span><button onclick="createVoiceProduct(${line.unmatchedIndex})" class="text-xs bg-emerald-600/20 text-emerald-400 px-2.5 py-1 rounded-lg shrink-0">+ Créer</button></div>`
+        ).join('');
+    }
+
+    function toggleVoiceList() {
+      const btn = document.getElementById('voiceListBtn');
+      if (voiceListRecognition) { voiceListRecognition.stop(); return; }
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        renderVoiceListLines([{ ok: true, label: '🎤 La dictée vocale n\'est pas disponible sur ce navigateur.' }]);
+        return;
+      }
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'fr-FR';
+      recognition.interimResults = true;
+      recognition.continuous = true;
+      recognition.maxAlternatives = 1;
+      voiceListRecognition = recognition;
+      voiceUnmatched = [];
+      const box = document.getElementById('voiceListResult');
+      box.dataset.lines = '[]';
+      btn.textContent = '⏹️ Arrêter la dictée';
+      btn.classList.replace('bg-emerald-600', 'bg-red-600');
+      renderVoiceListLines([], 'Écoute… dis tes produits et les quantités.');
+      recognition.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+          const result = event.results[i];
+          if (result.isFinal) {
+            const lines = addVoiceItems(result[0].transcript);
+            renderVoiceListLines(lines, 'Écoute… continue ou appuie pour arrêter.');
+          } else interim += result[0].transcript;
+        }
+        if (interim) renderVoiceListLines([], `Écoute… « ${interim.trim()} »`);
+      };
+      recognition.onerror = (event) => {
+        if (event.error !== 'aborted' && event.error !== 'no-speech') {
+          renderVoiceListLines([{ ok: true, label: `🎤 Dictée interrompue (${event.error}). Appuie sur le bouton pour recommencer.` }]);
+        }
+      };
+      recognition.onend = () => {
+        voiceListRecognition = null;
+        btn.textContent = '🎤 Dicter ma liste';
+        btn.classList.replace('bg-red-600', 'bg-emerald-600');
+        renderVoiceListLines([], '');
+      };
+      try { recognition.start(); } catch (e) { voiceListRecognition = null; }
+    }
 
     // --- CATALOGUE ---
     function renderCatalogCard(p) {
