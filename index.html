@@ -57,8 +57,13 @@
 
     <!-- VUE 2 : CATALOGUE (Style Bring) -->
     <section id="view-catalog" class="hidden space-y-4">
-      <input id="searchCatalog" type="text" placeholder="Rechercher un produit..." oninput="renderCatalog()"
-        class="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+      <div class="flex gap-2">
+        <input id="searchCatalog" type="text" placeholder="Rechercher un produit..." oninput="renderCatalog()"
+          class="flex-1 min-w-0 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500">
+        <button type="button" id="searchMicBtn" onclick="toggleAisleDictation('search')" title="Rechercher un produit à la voix" aria-label="Rechercher un produit à la voix"
+          class="bg-gray-700 hover:bg-gray-600 px-3.5 py-3 rounded-xl text-lg">🎤</button>
+      </div>
+      <p id="searchVoiceStatus" class="hidden text-xs text-emerald-300"></p>
       <div id="catalogGrid" class="space-y-6"></div>
     </section>
 
@@ -791,14 +796,16 @@
     let aisleRecognitionMode = null;
 
     function setAisleVoiceStatus(mode, message) {
-      const el = document.getElementById(mode === 'product' ? 'prodAisleVoiceStatus' : 'aisleVoiceStatus');
+      const ids = { product: 'prodAisleVoiceStatus', search: 'searchVoiceStatus', aisles: 'aisleVoiceStatus' };
+      const el = document.getElementById(ids[mode] || 'aisleVoiceStatus');
       if (!el) return;
       el.textContent = message || '';
       el.classList.toggle('hidden', !message);
     }
 
     function setAisleMicVisual(mode, listening) {
-      const btn = document.getElementById(mode === 'product' ? 'prodAisleMicBtn' : 'aisleMicBtn');
+      const ids = { product: 'prodAisleMicBtn', search: 'searchMicBtn', aisles: 'aisleMicBtn' };
+      const btn = document.getElementById(ids[mode] || 'aisleMicBtn');
       if (!btn) return;
       btn.textContent = listening ? '⏹️' : '🎤';
       btn.classList.toggle('bg-red-600', listening);
@@ -816,6 +823,7 @@
 
     // mode 'aisles' : dicte dans le champ Nouveau rayon (à vérifier puis Ajouter)
     // mode 'product' : dicte le rayon du produit, créé et sélectionné directement
+    // mode 'search' : dicte dans la recherche produit, résultats filtrés en direct
     function toggleAisleDictation(mode) {
       if (aisleRecognition && aisleRecognitionMode === mode) {
         aisleRecognition.stop();
@@ -823,7 +831,7 @@
       }
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        setAisleVoiceStatus(mode, '🎤 La dictée vocale n\'est pas disponible sur ce navigateur. Tu peux taper le nom du rayon au clavier.');
+        setAisleVoiceStatus(mode, '🎤 La dictée vocale n\'est pas disponible sur ce navigateur. Tu peux taper au clavier.');
         return;
       }
       if (aisleRecognition) aisleRecognition.stop();
@@ -836,7 +844,7 @@
       aisleRecognition = recognition;
       aisleRecognitionMode = mode;
       setAisleMicVisual(mode, true);
-      setAisleVoiceStatus(mode, '🎤 Écoute… dis le nom du rayon.');
+      setAisleVoiceStatus(mode, mode === 'search' ? '🎤 Écoute… dis le nom du produit.' : '🎤 Écoute… dis le nom du rayon.');
 
       let lastInterim = '';
       let applied = false;
@@ -844,7 +852,11 @@
         const name = cleanAisleName(rawText);
         if (!name || applied) return;
         applied = true;
-        if (mode === 'product') {
+        if (mode === 'search') {
+          document.getElementById('searchCatalog').value = name;
+          renderCatalog();
+          setAisleVoiceStatus(mode, `🔎 Recherche : « ${name} »`);
+        } else if (mode === 'product') {
           const result = ensureAisle(name);
           populateProdAisleSelect(result.aisle.id);
           setAisleVoiceStatus(mode, result.created
@@ -868,6 +880,10 @@
         if (interim) {
           lastInterim = interim;
           if (mode === 'aisles') document.getElementById('newAisleName').value = cleanAisleName(interim);
+          if (mode === 'search') {
+            document.getElementById('searchCatalog').value = cleanAisleName(interim);
+            renderCatalog();
+          }
           setAisleVoiceStatus(mode, `🎤 Écoute… « ${interim.trim()} »`);
         }
         if (finalText) applyTranscript(finalText);
