@@ -14,6 +14,12 @@
     body { -webkit-tap-highlight-color: transparent; }
     .tab-active { color: #10b981; border-top: 2px solid #10b981; }
     .icon-btn-active { border-color: #10b981; background-color: rgba(16, 185, 129, 0.2); transform: scale(1.08); }
+    @media print {
+      body * { visibility: hidden; }
+      #receiptModal, #receiptModal * { visibility: visible; }
+      #receiptModal { position: absolute; inset: 0; background: #fff; }
+      #receiptModal .no-print { display: none !important; }
+    }
   </style>
 </head>
 <body class="bg-gray-900 text-gray-100 min-h-screen pb-24 font-sans">
@@ -61,6 +67,26 @@
       <div id="aislesList" class="space-y-2"></div>
     </section>
 
+    <!-- VUE 5 : TICKETS & HISTORIQUE DES PRIX -->
+    <section id="view-history" class="hidden space-y-4">
+      <div class="bg-gray-800 border border-gray-700 rounded-2xl p-4 space-y-2">
+        <h2 class="font-bold">💾 Sauvegarde</h2>
+        <p class="text-xs text-gray-400">Exporte toutes tes données (produits, liste, rayons, cartes, tickets et historique des prix) dans un fichier, ou restaure une sauvegarde.</p>
+        <div class="flex gap-2">
+          <button onclick="exportBackup()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium text-sm">Exporter</button>
+          <label class="flex-1 bg-gray-700 hover:bg-gray-600 text-white py-2.5 rounded-xl font-medium text-sm text-center cursor-pointer">
+            Importer
+            <input type="file" accept="application/json,.json" class="hidden" onchange="importBackup(event)">
+          </label>
+        </div>
+      </div>
+      <div id="priceEvolution"></div>
+      <div>
+        <h2 class="font-bold mb-2">🧾 Mes tickets</h2>
+        <div id="receiptsList" class="space-y-2"></div>
+      </div>
+    </section>
+
     <!-- VUE 4 : CARTES DE FIDÉLITÉ -->
     <section id="view-cards" class="hidden space-y-4">
       <div class="flex justify-between items-center">
@@ -86,6 +112,9 @@
     </button>
     <button onclick="switchTab('cards')" id="tab-cards" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
       <span class="text-lg">💳</span><span>Cartes</span>
+    </button>
+    <button onclick="switchTab('history')" id="tab-history" class="flex-1 py-3 flex flex-col items-center text-xs text-gray-400">
+      <span class="text-lg">🧾</span><span>Tickets</span>
     </button>
   </nav>
 
@@ -232,6 +261,41 @@
     </div>
   </div>
 
+  <!-- Modal Fin de courses -->
+  <div id="checkoutModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h2 class="text-lg font-bold">Terminer les courses</h2>
+        <button onclick="closeCheckoutModal()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+      <div id="checkoutSummary" class="text-sm text-gray-300"></div>
+      <div>
+        <label class="text-xs text-gray-400">Magasin (optionnel)</label>
+        <select id="checkoutStore" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
+      </div>
+      <div>
+        <p class="text-xs text-gray-400 mb-2">Vérifie les prix réellement payés, corrige-les si besoin : le prix du catalogue sera mis à jour.</p>
+        <div id="checkoutLines" class="space-y-2"></div>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button onclick="closeCheckoutModal()" class="bg-gray-700 px-4 py-2.5 rounded-xl text-sm">Annuler</button>
+        <button onclick="confirmCheckout()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Générer le ticket</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Ticket de caisse -->
+  <div id="receiptModal" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-sm space-y-3 my-auto">
+      <div id="receiptContent" class="bg-white text-gray-900 rounded-lg shadow-2xl p-5 font-mono text-sm"></div>
+      <div class="no-print flex gap-2">
+        <button onclick="window.print()" class="flex-1 py-2.5 rounded-xl bg-gray-700 text-white font-medium text-sm">🖨️ Imprimer</button>
+        <button onclick="shareReceipt()" class="flex-1 py-2.5 rounded-xl bg-gray-700 text-white font-medium text-sm">Partager</button>
+        <button onclick="closeReceiptModal()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-medium text-sm">Fermer</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal Scanner -->
   <div id="scannerModal" class="fixed inset-0 bg-black/90 z-50 hidden flex flex-col items-center justify-center p-4">
     <div class="w-full max-w-sm bg-gray-900 rounded-2xl p-4 space-y-4 border border-gray-700">
@@ -274,6 +338,8 @@
     let products = JSON.parse(localStorage.getItem('courses_products')) || [];
     let shoppingList = JSON.parse(localStorage.getItem('courses_list')) || [];
     let loyaltyCards = JSON.parse(localStorage.getItem('courses_cards')) || [];
+    let receipts = JSON.parse(localStorage.getItem('courses_receipts')) || [];
+    let priceHistory = JSON.parse(localStorage.getItem('courses_price_history')) || {};
 
     let html5QrcodeScanner = null;
     let scanTarget = 'product';
@@ -286,6 +352,8 @@
       localStorage.setItem('courses_products', JSON.stringify(products));
       localStorage.setItem('courses_list', JSON.stringify(shoppingList));
       localStorage.setItem('courses_cards', JSON.stringify(loyaltyCards));
+      localStorage.setItem('courses_receipts', JSON.stringify(receipts));
+      localStorage.setItem('courses_price_history', JSON.stringify(priceHistory));
     }
 
     // --- CALCUL PRIX AU KG / AU LITRE ---
@@ -350,7 +418,7 @@
 
     // --- NAVIGATION ---
     function switchTab(tab) {
-      ['list', 'catalog', 'aisles', 'cards'].forEach(t => {
+      ['list', 'catalog', 'aisles', 'cards', 'history'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         const btn = document.getElementById(`tab-${t}`);
         btn.classList.toggle('tab-active', t === tab);
@@ -360,15 +428,17 @@
         list: 'Liste de courses',
         catalog: 'Catalogue',
         aisles: 'Rayons & Ordre',
-        cards: 'Cartes de fidélité'
+        cards: 'Cartes de fidélité',
+        history: 'Tickets & prix'
       };
       document.getElementById('headerTitle').innerText = titles[tab];
-      document.getElementById('headerActions').classList.toggle('hidden', tab === 'cards');
+      document.getElementById('headerActions').classList.toggle('hidden', tab === 'cards' || tab === 'history');
 
       if (tab === 'list') renderList();
       if (tab === 'catalog') renderCatalog();
       if (tab === 'aisles') renderAisles();
       if (tab === 'cards') renderCards();
+      if (tab === 'history') renderHistory();
     }
 
     // --- GESTION DES RAYONS ---
@@ -729,11 +799,14 @@
       let totalRemaining = 0;
       let totalChecked = 0;
       let missingPriceCount = 0;
+      let checkedCount = 0;
+      let checkedMissingPriceCount = 0;
 
       shoppingList.forEach(item => {
         const prod = products.find(p => p.id === item.productId);
         if (!prod) return;
         const qty = item.qty || 1;
+        if (item.checked) checkedCount += 1;
         if (typeof prod.price === 'number' && !Number.isNaN(prod.price)) {
           const lineTotal = prod.price * qty;
           totalAll += lineTotal;
@@ -744,6 +817,7 @@
           }
         } else {
           missingPriceCount += 1;
+          if (item.checked) checkedMissingPriceCount += 1;
         }
       });
 
@@ -763,6 +837,12 @@
             <div class="text-[11px] text-amber-400/90 pt-1 border-t border-gray-700/70">
               ⚠️ ${missingPriceCount} article${missingPriceCount > 1 ? 's' : ''} sans prix renseigné
             </div>
+          ` : ''}
+          ${checkedCount > 0 ? `
+            <button onclick="openCheckoutModal()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl font-semibold mt-1">
+              🧾 Terminer les courses (${checkedCount} article${checkedCount > 1 ? 's' : ''} coché${checkedCount > 1 ? 's' : ''} · ${totalChecked.toFixed(2)} €)
+            </button>
+            ${checkedMissingPriceCount > 0 ? `<div class="text-[11px] text-amber-400/90 text-center">⚠️ ${checkedMissingPriceCount} article${checkedMissingPriceCount > 1 ? 's' : ''} coché${checkedMissingPriceCount > 1 ? 's' : ''} sans prix : il${checkedMissingPriceCount > 1 ? 's' : ''} ne sera${checkedMissingPriceCount > 1 ? 'ont' : ''} pas compté${checkedMissingPriceCount > 1 ? 's' : ''} dans le total du ticket.</div>` : ''}
           ` : ''}
         </div>
       `;
@@ -1054,6 +1134,405 @@
 
     function closeCardDisplay() {
       document.getElementById('cardDisplayModal').classList.add('hidden');
+    }
+
+    // --- TICKET DE CAISSE & HISTORIQUE DES PRIX ---
+    let currentReceiptId = null;
+
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function formatEuro(n) {
+      return (typeof n === 'number' && !Number.isNaN(n)) ? n.toFixed(2).replace('.', ',') + ' €' : '—';
+    }
+
+    // Prix au kg / au litre sous forme de nombre (null si non calculable)
+    function getUnitPriceValue(price, packText) {
+      if (typeof price !== 'number' || Number.isNaN(price) || price <= 0 || !packText) return null;
+      const clean = String(packText).toLowerCase().replace(/,/g, '.').trim();
+      const match = clean.match(/(?:(\d+(?:\.\d+)?)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gr|mg|l|ml|cl|dl)\b/);
+      if (!match) return null;
+      const multiplier = match[1] ? parseFloat(match[1]) : 1;
+      const value = parseFloat(match[2]);
+      const unit = match[3];
+      if (!value || value <= 0 || !multiplier || multiplier <= 0) return null;
+      const totalVal = multiplier * value;
+      let baseAmount = null;
+      let label = '';
+      if (unit === 'kg') { baseAmount = totalVal; label = 'kg'; }
+      else if (unit === 'g' || unit === 'gr') { baseAmount = totalVal / 1000; label = 'kg'; }
+      else if (unit === 'mg') { baseAmount = totalVal / 1000000; label = 'kg'; }
+      else if (unit === 'l') { baseAmount = totalVal; label = 'L'; }
+      else if (unit === 'dl') { baseAmount = totalVal / 10; label = 'L'; }
+      else if (unit === 'cl') { baseAmount = totalVal / 100; label = 'L'; }
+      else if (unit === 'ml') { baseAmount = totalVal / 1000; label = 'L'; }
+      if (!baseAmount || baseAmount <= 0) return null;
+      return { value: price / baseAmount, label };
+    }
+
+    // Compare le prix payé au dernier achat du même produit.
+    // Si le conditionnement a changé et que le prix au kg/L est calculable des deux côtés,
+    // la comparaison se fait au kg/L (sinon elle serait fausse).
+    function computeVariation(currentPrice, currentPack, previousEntry) {
+      if (typeof currentPrice !== 'number' || Number.isNaN(currentPrice)) return null;
+      if (!previousEntry || typeof previousEntry.price !== 'number') {
+        return { kind: 'first', delta: null, pct: null, perUnitLabel: null };
+      }
+      let current = currentPrice;
+      let previous = previousEntry.price;
+      let perUnitLabel = null;
+      const packChanged = String(currentPack || '').trim().toLowerCase() !== String(previousEntry.pack || '').trim().toLowerCase();
+      if (packChanged) {
+        const curUnit = getUnitPriceValue(currentPrice, currentPack);
+        const prevUnit = getUnitPriceValue(previousEntry.price, previousEntry.pack);
+        if (curUnit && prevUnit && curUnit.label === prevUnit.label) {
+          current = curUnit.value;
+          previous = prevUnit.value;
+          perUnitLabel = curUnit.label;
+        }
+      }
+      const delta = current - previous;
+      const pct = previous !== 0 ? (delta / previous) * 100 : null;
+      const kind = Math.abs(delta) < 0.005 ? 'stable' : (delta > 0 ? 'up' : 'down');
+      return { kind, delta, pct, perUnitLabel };
+    }
+
+    function variationText(variation) {
+      if (!variation) return '';
+      if (variation.kind === 'first') return 'premier achat · prix de référence';
+      const suffix = variation.perUnitLabel ? `/${variation.perUnitLabel}` : '';
+      const pctText = variation.pct === null ? '' : ` (${variation.pct > 0 ? '+' : ''}${variation.pct.toFixed(1).replace('.', ',')} %)`;
+      if (variation.kind === 'stable') return `= prix stable${suffix}`;
+      const arrow = variation.kind === 'up' ? '▲ hausse' : '▼ baisse';
+      const sign = variation.delta > 0 ? '+' : '−';
+      return `${arrow} ${sign}${formatEuro(Math.abs(variation.delta))}${suffix}${pctText}`;
+    }
+
+    // Construit le ticket à partir des articles cochés (prix éventuellement corrigés en caisse).
+    // linesData : [{ product, qty, unitPrice }] — unitPrice peut être null (sans prix).
+    function buildReceipt(linesData, store, dateIso, history) {
+      const lines = linesData.map(({ product, qty, unitPrice }) => {
+        const entries = history[product.id] || [];
+        const previous = entries.length ? entries[entries.length - 1] : null;
+        return {
+          productId: product.id,
+          name: product.name,
+          pack: product.pack || '',
+          qty,
+          unitPrice: (typeof unitPrice === 'number' && !Number.isNaN(unitPrice)) ? unitPrice : null,
+          lineTotal: (typeof unitPrice === 'number' && !Number.isNaN(unitPrice)) ? unitPrice * qty : null,
+          variation: computeVariation(unitPrice, product.pack || '', previous)
+        };
+      });
+      const total = lines.reduce((sum, l) => sum + (l.lineTotal || 0), 0);
+      return {
+        id: 'r' + Date.now(),
+        date: dateIso,
+        store: store || '',
+        lines,
+        total,
+        itemCount: lines.reduce((sum, l) => sum + l.qty, 0),
+        missingPriceCount: lines.filter(l => l.unitPrice === null).length
+      };
+    }
+
+    function recordPriceHistory(receipt, history) {
+      receipt.lines.forEach(line => {
+        if (line.unitPrice === null) return;
+        if (!history[line.productId]) history[line.productId] = [];
+        history[line.productId].push({
+          date: receipt.date,
+          price: line.unitPrice,
+          qty: line.qty,
+          pack: line.pack,
+          name: line.name,
+          store: receipt.store || '',
+          receiptId: receipt.id
+        });
+      });
+      return history;
+    }
+
+    function getCheckedItems() {
+      return shoppingList
+        .filter(item => item.checked)
+        .map(item => ({ item, product: products.find(p => p.id === item.productId) }))
+        .filter(x => x.product);
+    }
+
+    function openCheckoutModal() {
+      const checked = getCheckedItems();
+      if (checked.length === 0) return;
+      const total = checked.reduce((sum, { item, product }) =>
+        sum + (typeof product.price === 'number' ? product.price * (item.qty || 1) : 0), 0);
+      const missing = checked.filter(({ product }) => typeof product.price !== 'number').length;
+      document.getElementById('checkoutSummary').innerHTML =
+        `${checked.length} article${checked.length > 1 ? 's' : ''} coché${checked.length > 1 ? 's' : ''} · total estimé <span class="font-bold text-emerald-400">${formatEuro(total)}</span>` +
+        (missing > 0 ? `<br><span class="text-amber-400 text-xs">⚠️ ${missing} article${missing > 1 ? 's' : ''} sans prix : renseigne-le ci-dessous ou il ne sera pas compté dans le total.</span>` : '');
+
+      const storeNames = [...new Set(loyaltyCards.map(c => c.name).filter(Boolean))];
+      document.getElementById('checkoutStore').innerHTML =
+        `<option value="">Non précisé</option>` +
+        storeNames.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+
+      document.getElementById('checkoutLines').innerHTML = checked.map(({ item, product }) => `
+        <div class="flex items-center gap-2 bg-gray-900 border border-gray-700 rounded-xl px-3 py-2">
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium truncate">${escapeHtml(product.name)}</div>
+            <div class="text-[11px] text-gray-400">${escapeHtml(product.pack || '')} · x${item.qty || 1}</div>
+          </div>
+          <input id="checkout-price-${product.id}" type="number" step="0.01" min="0" inputmode="decimal"
+            value="${typeof product.price === 'number' ? product.price : ''}" placeholder="Prix €"
+            class="w-24 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm text-right">
+        </div>
+      `).join('');
+
+      document.getElementById('checkoutModal').classList.remove('hidden');
+    }
+
+    function closeCheckoutModal() {
+      document.getElementById('checkoutModal').classList.add('hidden');
+    }
+
+    function confirmCheckout() {
+      const checked = getCheckedItems();
+      if (checked.length === 0) { closeCheckoutModal(); return; }
+      const store = document.getElementById('checkoutStore').value;
+
+      const linesData = checked.map(({ item, product }) => {
+        const raw = document.getElementById(`checkout-price-${product.id}`).value;
+        const unitPrice = raw === '' ? null : parseFloat(raw);
+        return { product, qty: item.qty || 1, unitPrice: Number.isNaN(unitPrice) ? null : unitPrice };
+      });
+
+      const receipt = buildReceipt(linesData, store, new Date().toISOString(), priceHistory);
+      recordPriceHistory(receipt, priceHistory);
+      receipts.unshift(receipt);
+
+      // Le prix payé devient le prix du catalogue
+      linesData.forEach(({ product, unitPrice }) => {
+        if (unitPrice !== null) product.price = unitPrice;
+      });
+
+      // On retire les articles cochés, les autres restent dans la liste
+      const checkedIds = new Set(checked.map(({ product }) => product.id));
+      shoppingList = shoppingList.filter(item => !checkedIds.has(item.productId));
+
+      saveData();
+      closeCheckoutModal();
+      renderList();
+      renderCatalog();
+      showReceipt(receipt.id);
+    }
+
+    function receiptDateText(iso) {
+      const d = new Date(iso);
+      return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) +
+        ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function showReceipt(receiptId) {
+      const receipt = receipts.find(r => r.id === receiptId);
+      if (!receipt) return;
+      currentReceiptId = receiptId;
+      const variationColor = v => !v ? '' : v.kind === 'up' ? 'text-red-600' : v.kind === 'down' ? 'text-emerald-600' : 'text-gray-500';
+      document.getElementById('receiptContent').innerHTML = `
+        <div class="text-center border-b border-dashed border-gray-400 pb-3 mb-3">
+          <div class="text-lg font-bold">🧾 Mes Courses</div>
+          ${receipt.store ? `<div class="font-bold">${escapeHtml(receipt.store)}</div>` : ''}
+          <div class="text-xs text-gray-600 capitalize">${receiptDateText(receipt.date)}</div>
+        </div>
+        <div class="space-y-2">
+          ${receipt.lines.map(line => `
+            <div>
+              <div class="flex justify-between gap-2">
+                <span class="min-w-0">${escapeHtml(line.name)}${line.pack ? ` <span class="text-gray-500">(${escapeHtml(line.pack)})</span>` : ''}</span>
+                <span class="font-bold whitespace-nowrap">${line.lineTotal === null ? 'sans prix' : formatEuro(line.lineTotal)}</span>
+              </div>
+              <div class="flex justify-between gap-2 text-xs text-gray-600">
+                <span>${line.qty} × ${line.unitPrice === null ? '—' : formatEuro(line.unitPrice)}</span>
+                ${line.variation ? `<span class="${variationColor(line.variation)}">${variationText(line.variation)}</span>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="border-t border-dashed border-gray-400 mt-3 pt-3 flex justify-between text-base font-bold">
+          <span>TOTAL (${receipt.itemCount} article${receipt.itemCount > 1 ? 's' : ''})</span>
+          <span>${formatEuro(receipt.total)}</span>
+        </div>
+        ${receipt.missingPriceCount > 0 ? `<div class="text-xs text-amber-600 mt-2">⚠️ ${receipt.missingPriceCount} article${receipt.missingPriceCount > 1 ? 's' : ''} sans prix, non compté${receipt.missingPriceCount > 1 ? 's' : ''} dans le total.</div>` : ''}
+        <div class="text-center text-xs text-gray-500 mt-3">Merci et à bientôt !</div>
+      `;
+      document.getElementById('receiptModal').classList.remove('hidden');
+    }
+
+    function closeReceiptModal() {
+      document.getElementById('receiptModal').classList.add('hidden');
+    }
+
+    function buildReceiptText(receipt) {
+      const lines = receipt.lines.map(line => {
+        const variation = line.variation ? ` [${variationText(line.variation)}]` : '';
+        return `${line.name}${line.pack ? ' (' + line.pack + ')' : ''} — ${line.qty} × ${line.unitPrice === null ? 'sans prix' : formatEuro(line.unitPrice)} = ${line.lineTotal === null ? '—' : formatEuro(line.lineTotal)}${variation}`;
+      });
+      return [
+        '🧾 Mes Courses' + (receipt.store ? ' — ' + receipt.store : ''),
+        receiptDateText(receipt.date),
+        ...lines,
+        `TOTAL (${receipt.itemCount} article${receipt.itemCount > 1 ? 's' : ''}) : ${formatEuro(receipt.total)}`
+      ].join('\n');
+    }
+
+    async function shareReceipt() {
+      const receipt = receipts.find(r => r.id === currentReceiptId);
+      if (!receipt) return;
+      const text = buildReceiptText(receipt);
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Ticket de caisse', text }); return; } catch { /* partage annulé */ }
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        alert('Ticket copié, tu peux le coller où tu veux.');
+      } catch {
+        alert(text);
+      }
+    }
+
+    // Évolution des prix : dernier achat vs achat précédent, par produit
+    function getPriceEvolutions() {
+      const evolutions = [];
+      Object.entries(priceHistory).forEach(([productId, entries]) => {
+        if (!entries || entries.length < 2) return;
+        const last = entries[entries.length - 1];
+        const previous = entries[entries.length - 2];
+        const variation = computeVariation(last.price, last.pack, previous);
+        if (!variation || variation.kind === 'first') return;
+        const product = products.find(p => p.id === productId);
+        evolutions.push({
+          productId,
+          name: product ? product.name : (last.name || 'Produit supprimé'),
+          lastPrice: last.price,
+          previousPrice: previous.price,
+          lastDate: last.date,
+          variation
+        });
+      });
+      return evolutions;
+    }
+
+    function renderHistory() {
+      const evolutions = getPriceEvolutions();
+      const ups = evolutions.filter(e => e.variation.kind === 'up').sort((a, b) => (b.variation.pct || 0) - (a.variation.pct || 0)).slice(0, 5);
+      const downs = evolutions.filter(e => e.variation.kind === 'down').sort((a, b) => (a.variation.pct || 0) - (b.variation.pct || 0)).slice(0, 5);
+
+      const evolutionBlock = (title, items, colorCls) => items.length === 0 ? '' : `
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider ${colorCls} mb-2">${title}</h3>
+          <div class="space-y-1.5">
+            ${items.map(e => `
+              <div class="bg-gray-800 border border-gray-700 rounded-xl px-3 py-2 flex justify-between gap-2 text-sm">
+                <span class="truncate">${escapeHtml(e.name)}</span>
+                <span class="whitespace-nowrap ${colorCls} font-medium">${formatEuro(e.previousPrice)} → ${formatEuro(e.lastPrice)} · ${variationText(e.variation)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>`;
+
+      document.getElementById('priceEvolution').innerHTML = `
+        <div class="space-y-4">
+          <h2 class="font-bold">📈 Évolution des prix</h2>
+          ${(ups.length === 0 && downs.length === 0)
+            ? `<p class="text-xs text-gray-400">Pas encore assez d'historique : les hausses et baisses apparaîtront après ton deuxième achat d'un même produit.</p>`
+            : evolutionBlock('▲ Plus fortes hausses', ups, 'text-red-400') + evolutionBlock('▼ Plus fortes baisses', downs, 'text-emerald-400')}
+        </div>`;
+
+      const container = document.getElementById('receiptsList');
+      if (receipts.length === 0) {
+        container.innerHTML = `<div class="text-center text-gray-500 py-8">Aucun ticket pour l'instant.<br>Coche tes articles dans la liste puis « Terminer les courses ».</div>`;
+        return;
+      }
+      container.innerHTML = receipts.map(r => `
+        <div class="bg-gray-800 border border-gray-700 rounded-2xl p-3 flex items-center gap-2">
+          <button onclick="showReceipt('${r.id}')" class="flex-1 text-left min-w-0">
+            <div class="font-medium text-sm capitalize truncate">${receiptDateText(r.date)}${r.store ? ' · ' + escapeHtml(r.store) : ''}</div>
+            <div class="text-xs text-gray-400">${r.itemCount} article${r.itemCount > 1 ? 's' : ''}</div>
+          </button>
+          <span class="font-bold text-emerald-400 whitespace-nowrap">${formatEuro(r.total)}</span>
+          <button onclick="deleteReceipt('${r.id}')" class="text-red-400 text-sm p-1" title="Supprimer ce ticket">🗑️</button>
+        </div>
+      `).join('');
+    }
+
+    function deleteReceipt(receiptId) {
+      if (!confirm('Supprimer ce ticket ? Les prix enregistrés avec ce ticket seront aussi retirés de l’historique.')) return;
+      receipts = receipts.filter(r => r.id !== receiptId);
+      Object.keys(priceHistory).forEach(productId => {
+        priceHistory[productId] = priceHistory[productId].filter(e => e.receiptId !== receiptId);
+        if (priceHistory[productId].length === 0) delete priceHistory[productId];
+      });
+      saveData();
+      renderHistory();
+    }
+
+    // --- SAUVEGARDE / RESTAURATION ---
+    function exportBackup() {
+      const backup = {
+        app: 'ma-liste-courses',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        data: {
+          courses_aisles: aisles,
+          courses_products: products,
+          courses_list: shoppingList,
+          courses_cards: loyaltyCards,
+          courses_receipts: receipts,
+          courses_price_history: priceHistory
+        }
+      };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mes-courses-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importBackup(event) {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        let parsed;
+        try { parsed = JSON.parse(reader.result); } catch { return alert('Fichier invalide : ce n’est pas du JSON.'); }
+        const data = parsed && parsed.data ? parsed.data : parsed;
+        const arrayKeys = ['courses_aisles', 'courses_products', 'courses_list', 'courses_cards', 'courses_receipts'];
+        for (const key of arrayKeys) {
+          if (data[key] !== undefined && !Array.isArray(data[key])) return alert(`Fichier invalide : ${key} devrait être une liste.`);
+        }
+        if (data.courses_price_history !== undefined && (typeof data.courses_price_history !== 'object' || data.courses_price_history === null || Array.isArray(data.courses_price_history))) {
+          return alert('Fichier invalide : courses_price_history devrait être un objet.');
+        }
+        if (!Array.isArray(data.courses_products) && !Array.isArray(data.courses_list)) {
+          return alert('Fichier invalide : aucune donnée de courses reconnue.');
+        }
+        const counts = `${(data.courses_products || []).length} produits, ${(data.courses_receipts || []).length} tickets`;
+        if (!confirm(`Restaurer cette sauvegarde (${counts}) ? Tes données actuelles seront remplacées.`)) return;
+        if (Array.isArray(data.courses_aisles) && data.courses_aisles.length) aisles = data.courses_aisles;
+        products = data.courses_products || [];
+        shoppingList = data.courses_list || [];
+        loyaltyCards = data.courses_cards || [];
+        receipts = data.courses_receipts || [];
+        priceHistory = data.courses_price_history || {};
+        saveData();
+        renderList();
+        renderCatalog();
+        renderHistory();
+        alert('Sauvegarde restaurée !');
+      };
+      reader.readAsText(file);
     }
 
     // --- SCANNER CODE-BARRES ---
