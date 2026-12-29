@@ -1721,6 +1721,27 @@
       }
     }
 
+    // Couper le micro dès qu'on quitte l'application (important sur iPhone,
+    // où la relance automatique pourrait sinon continuer en arrière-plan).
+    function stopAllDictation() {
+      voiceListActive = false;
+      if (voiceListRecognition) { try { voiceListRecognition.abort(); } catch (e) {} voiceListRecognition = null; }
+      if (aisleRecognition) {
+        const mode = aisleRecognitionMode;
+        try { aisleRecognition.abort(); } catch (e) {}
+        aisleRecognition = null;
+        aisleRecognitionMode = null;
+        if (mode) setAisleMicVisual(mode, false);
+      }
+      const btn = document.getElementById('voiceListBtn');
+      if (btn) {
+        btn.textContent = '🎤 Dicter ma liste';
+        btn.classList.replace('bg-red-600', 'bg-emerald-600');
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stopAllDictation(); });
+    window.addEventListener('pagehide', stopAllDictation);
+
     // --- CATALOGUE ---
     function renderCatalogCard(p) {
       const listItem = shoppingList.find(i => i.productId === p.id);
