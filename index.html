@@ -48,7 +48,7 @@
       <span id="syncStatus" class="text-xs text-gray-300">☁️ Synchronisation non configurée</span>
       <button onclick="openSyncModal()" class="text-xs bg-gray-700 hover:bg-gray-600 text-white px-2.5 py-1.5 rounded-lg shrink-0">👨‍👩‍👧 Foyer</button>
     </div>
-    <p class="text-[10px] text-gray-500 text-right mt-1">Version du 02/01/2027 - 13h57</p>
+    <p class="text-[10px] text-gray-500 text-right mt-1">Version du 02/01/2027 - 14h02</p>
   </div>
 
   <!-- Main Content -->
@@ -377,7 +377,7 @@
           <label class="text-xs text-gray-400">Magasin (optionnel)</label>
           <select id="receiptPhotoStore" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
         </div>
-        <p class="text-xs text-gray-400">Corrige le nom, la quantité ou le prix si besoin, et décoche les lignes à ne pas enregistrer. « Retrouvé » met à jour le prix du produit existant ; « À créer » ajoute le produit dans l'onglet Produits.</p>
+        <p class="text-xs text-gray-400">Corrige le nom, la quantité ou le prix si besoin, et décoche les lignes à ne pas enregistrer. « Retrouvé » met à jour le prix du produit existant ; « À créer » ajoute le produit dans l'onglet Produits, avec une photo trouvée automatiquement quand c'est possible (aperçu à côté de la ligne).</p>
         <div id="receiptPhotoLines" class="space-y-2"></div>
         <button onclick="addReceiptPhotoLine()" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-2 rounded-lg">+ Ajouter une ligne</button>
         <div class="flex gap-2 pt-1">
@@ -2476,6 +2476,102 @@
       return findProductForVoice(name);
     }
 
+    // --- Photo automatique des produits du ticket (Open Food Facts) ---
+    // Même source que la recherche par code-barres ; le moteur de recherche
+    // search.openfoodfacts.org remplace l'ancien search.pl, désormais restreint.
+    const productPhotoCache = new Map();
+
+    function stemSearchToken(token) {
+      return token.length > 3 ? token.replace(/[sx]$/, '') : token;
+    }
+
+    // Choisit l'image la plus pertinente parmi les résultats : nom le plus
+    // proche du produit cherché (ex. « bananes » -> « Banane », pas un petit
+    // pot pour bébé ni un milkshake). Aucun mot commun = pas de photo.
+    function pickProductImageUrl(hits, queryName) {
+      const queryTokens = normalizeSearchText(queryName).split(' ').filter(Boolean).map(stemSearchToken);
+      if (!queryTokens.length || !Array.isArray(hits)) return '';
+      let bestUrl = '';
+      let bestScore = -Infinity;
+      for (const hit of hits) {
+        const url = (hit && (hit.image_front_small_url || hit.image_url)) || '';
+        if (!/^https:\/\//.test(url)) continue;
+        const nameTokens = normalizeSearchText(hit.product_name || '').split(' ').filter(Boolean).map(stemSearchToken);
+        if (!nameTokens.length) continue;
+        const matched = queryTokens.filter(t => nameTokens.includes(t)).length;
+        if (!matched) continue;
+        let score = matched * 10 - (nameTokens.length - matched);
+        if (nameTokens.join(' ') === queryTokens.join(' ')) score += 20;
+        if (score > bestScore) { bestScore = score; bestUrl = url; }
+      }
+      return bestUrl;
+    }
+
+    async function searchProductPhotoUrl(name) {
+      const key = normalizeSearchText(name);
+      if (!key) return '';
+      if (productPhotoCache.has(key)) return productPhotoCache.get(key);
+      let url = '';
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch(
+          `https://search.openfoodfacts.org/search?q=${encodeURIComponent(name.trim())}&page_size=20&fields=product_name,image_front_small_url,image_url`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const data = await res.json();
+          url = pickProductImageUrl(data && data.hits, name);
+        }
+      } catch (e) { url = ''; }
+      productPhotoCache.set(key, url);
+      return url;
+    }
+
+    // Attache une photo trouvée en ligne, sans jamais écraser une photo
+    // existante ni bloquer en cas d'échec (produit créé sans photo).
+    async function attachAutoPhoto(product, photoUrl) {
+      if (!product || product.photo) return false;
+      try {
+        const url = photoUrl || await searchProductPhotoUrl(product.name);
+        if (!url) return false;
+        const photoBase64 = await imageUrlToBase64(url);
+        if (!photoBase64 || product.photo) return false;
+        product.photo = photoBase64;
+        return true;
+      } catch (e) { return false; }
+    }
+
+    // Aperçu de la photo qui sera attachée, pour les lignes à créer et les
+    // produits retrouvés sans photo. Recherche différée après correction du nom.
+    const receiptPhotoTimers = {};
+    function scheduleReceiptLinePhoto(i) {
+      clearTimeout(receiptPhotoTimers[i]);
+      receiptPhotoTimers[i] = setTimeout(() => refreshReceiptLinePhoto(i), 600);
+    }
+
+    async function refreshReceiptLinePhoto(i) {
+      const line = receiptPhotoLines[i];
+      const box = document.getElementById('receipt-line-photo-' + i);
+      if (!line || !box) return;
+      const product = matchReceiptProduct(line.name);
+      if (product && product.photo) { line.photoUrl = ''; box.innerHTML = ''; return; }
+      const searchedName = line.name;
+      if (!searchedName.trim()) { line.photoUrl = ''; box.innerHTML = ''; return; }
+      box.innerHTML = '<span class="text-[11px] text-gray-400">📷 Recherche d\'une photo…</span>';
+      const url = await searchProductPhotoUrl(searchedName);
+      // Le nom a pu changer (ou la ligne disparaître) pendant la recherche
+      if (receiptPhotoLines[i] !== line || line.name !== searchedName) return;
+      line.photoUrl = url;
+      line.photoForName = searchedName;
+      const currentBox = document.getElementById('receipt-line-photo-' + i);
+      if (!currentBox) return;
+      currentBox.innerHTML = url
+        ? `<img src="${escapeHtml(url)}" alt="" class="w-10 h-10 rounded-lg object-contain bg-white p-0.5 border border-gray-700" onerror="this.parentElement.innerHTML=''"><span class="text-[11px] text-gray-400">Photo trouvée automatiquement</span>`
+        : '<span class="text-[11px] text-gray-500">Pas de photo trouvée</span>';
+    }
+
     function setReceiptPhotoStatus(text, pct) {
       const box = document.getElementById('receiptPhotoStatus');
       box.classList.remove('hidden');
@@ -2579,7 +2675,7 @@
         <div class="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 space-y-1.5">
           <div class="flex items-center gap-2">
             <input type="checkbox" ${line.include ? 'checked' : ''} onchange="receiptPhotoLines[${i}].include = this.checked" class="w-5 h-5 accent-emerald-500 shrink-0" aria-label="Inclure cette ligne">
-            <input type="text" value="${escapeHtml(line.name)}" oninput="receiptPhotoLines[${i}].name = this.value" onchange="refreshReceiptLineMatch(${i})"
+            <input type="text" value="${escapeHtml(line.name)}" oninput="receiptPhotoLines[${i}].name = this.value; scheduleReceiptLinePhoto(${i})" onchange="refreshReceiptLineMatch(${i})"
               class="flex-1 min-w-0 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm" aria-label="Nom du produit">
           </div>
           <div class="flex items-center gap-2 pl-7">
@@ -2591,14 +2687,17 @@
               class="w-24 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm text-right" aria-label="Prix unitaire en euros">
           </div>
           <div id="receipt-line-match-${i}" class="text-[11px] text-emerald-300 pl-7">${escapeHtml(receiptLineMatchLabel(line))}</div>
+          <div id="receipt-line-photo-${i}" class="flex items-center gap-2 pl-7"></div>
         </div>`).join('') ||
         '<p class="text-xs text-gray-400">Aucune ligne pour l\'instant.</p>';
       document.getElementById('receiptPhotoReview').classList.remove('hidden');
+      receiptPhotoLines.forEach((line, i) => scheduleReceiptLinePhoto(i));
     }
 
     function refreshReceiptLineMatch(i) {
       const el = document.getElementById('receipt-line-match-' + i);
       if (el && receiptPhotoLines[i]) el.textContent = receiptLineMatchLabel(receiptPhotoLines[i]);
+      scheduleReceiptLinePhoto(i);
     }
 
     function addReceiptPhotoLine() {
@@ -2606,7 +2705,7 @@
       renderReceiptPhotoReview();
     }
 
-    function applyReceiptPhoto() {
+    async function applyReceiptPhoto() {
       const valid = receiptPhotoLines.filter(l => l.include && l.name.trim() && l.unitPrice > 0);
       if (!valid.length) { alert('Aucune ligne à enregistrer : vérifie les noms, les prix et les cases cochées.'); return; }
       const linesData = valid.map((line, i) => {
@@ -2625,8 +2724,11 @@
           };
           products.push(product);
         }
-        return { product, qty: Math.max(1, line.qty || 1), unitPrice: line.unitPrice };
+        return { product, qty: Math.max(1, line.qty || 1), unitPrice: line.unitPrice, photoUrl: line.photoForName === line.name ? (line.photoUrl || '') : '' };
       });
+      // Photo automatique pour les produits créés et ceux retrouvés sans
+      // photo ; jamais d'écrasement, et un échec ne bloque pas l'enregistrement
+      await Promise.all(linesData.map(({ product, photoUrl }) => attachAutoPhoto(product, photoUrl)));
       const store = document.getElementById('receiptPhotoStore').value;
       const receipt = buildReceipt(linesData, store, new Date().toISOString(), priceHistory);
       recordPriceHistory(receipt, priceHistory);
