@@ -48,6 +48,7 @@
       <span id="syncStatus" class="text-xs text-gray-300">☁️ Synchronisation non configurée</span>
       <button onclick="openSyncModal()" class="text-xs bg-gray-700 hover:bg-gray-600 text-white px-2.5 py-1.5 rounded-lg shrink-0">👨‍👩‍👧 Foyer</button>
     </div>
+    <p class="text-[10px] text-gray-500 text-right mt-1">Version du 02/01/2027 - 13h44</p>
   </div>
 
   <!-- Main Content -->
@@ -486,8 +487,41 @@
     }
 
     function sharedDataSnapshot() {
-      return { aisles, products, shoppingList, receipts, priceHistory };
+      return { aisles, products, shoppingList, loyaltyCards, receipts, priceHistory };
     }
+
+    // --- CARTES DE FIDÉLITÉ SYNCHRONISÉES ---
+    // Reprise sans perte à la première synchronisation des cartes sur ce téléphone :
+    // union des cartes locales et distantes, dédupliquée par id et par nom+code.
+    // Ensuite (drapeau courses_cards_synced posé), la version distante fait foi :
+    // un ajout, une modification ou un retrait sur l'autre téléphone se reflète ici.
+    function cardDedupKey(card) {
+      const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[\s\-]/g, '');
+      return norm(card && card.name) + '|' + norm(card && card.code);
+    }
+
+    function mergeLoyaltyCards(localCards, remoteCards) {
+      const merged = [];
+      const seenIds = new Set();
+      const seenKeys = new Set();
+      let addedLocal = false;
+      for (const card of (Array.isArray(remoteCards) ? remoteCards : [])) {
+        if (!card || typeof card !== 'object') continue;
+        merged.push(card);
+        if (card.id) seenIds.add(String(card.id));
+        seenKeys.add(cardDedupKey(card));
+      }
+      for (const card of (Array.isArray(localCards) ? localCards : [])) {
+        if (!card || typeof card !== 'object') continue;
+        if ((card.id && seenIds.has(String(card.id))) || seenKeys.has(cardDedupKey(card))) continue;
+        merged.push(card);
+        if (card.id) seenIds.add(String(card.id));
+        seenKeys.add(cardDedupKey(card));
+        addedLocal = true;
+      }
+      return { cards: merged, addedLocal };
+    }
+    // --- FIN CARTES DE FIDÉLITÉ SYNCHRONISÉES ---
 
     async function fetchSyncRow() {
       const res = await fetch(`${SYNC_SUPABASE_URL}/rest/v1/stockcentral_sync?id=eq.${encodeURIComponent(syncRowId)}&select=payload,updated_at`, {
@@ -511,6 +545,7 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         syncLastVersion = payload.updatedAt;
         syncDirty = false;
+        localStorage.setItem('courses_cards_synced', '1');
         const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
         setSyncStatus(`☁️ Synchronisé à ${heure}`);
         return true;
@@ -531,26 +566,43 @@
     function applyRemoteData(payload) {
       const data = payload && payload.data;
       if (!data) return;
+      let needsRepush = false;
       applyingRemote = true;
       try {
         if (Array.isArray(data.aisles)) aisles = data.aisles;
         if (Array.isArray(data.products)) products = data.products;
         if (Array.isArray(data.shoppingList)) shoppingList = data.shoppingList;
+        if (Array.isArray(data.loyaltyCards)) {
+          if (localStorage.getItem('courses_cards_synced')) {
+            loyaltyCards = data.loyaltyCards;
+          } else {
+            const merged = mergeLoyaltyCards(loyaltyCards, data.loyaltyCards);
+            loyaltyCards = merged.cards;
+            localStorage.setItem('courses_cards_synced', '1');
+            needsRepush = merged.addedLocal;
+          }
+        } else {
+          // Ancien payload sans cartes : on conserve les cartes locales et on les pousse dans le foyer.
+          needsRepush = loyaltyCards.length > 0 || !localStorage.getItem('courses_cards_synced');
+        }
         if (Array.isArray(data.receipts)) receipts = data.receipts;
         if (data.priceHistory && typeof data.priceHistory === 'object') priceHistory = data.priceHistory;
         localStorage.setItem('courses_aisles', JSON.stringify(aisles));
         localStorage.setItem('courses_products', JSON.stringify(products));
         localStorage.setItem('courses_list', JSON.stringify(shoppingList));
+        localStorage.setItem('courses_cards', JSON.stringify(loyaltyCards));
         localStorage.setItem('courses_receipts', JSON.stringify(receipts));
         localStorage.setItem('courses_price_history', JSON.stringify(priceHistory));
         syncLastVersion = payload.updatedAt || syncLastVersion;
         renderList();
         renderCatalog();
         renderAisles();
+        renderCards();
         renderHistory();
       } finally {
         applyingRemote = false;
       }
+      if (needsRepush) scheduleSyncPush();
     }
 
     async function pollSync() {
@@ -579,7 +631,20 @@
         if (payload && payload.data) {
           // Au démarrage, la version en ligne fait foi si elle est plus récente que notre dernier envoi connu.
           if ((payload.updatedAt || 0) > syncLastVersion && payload.deviceId !== syncDeviceId) applyRemoteData(payload);
-          else syncLastVersion = Math.max(syncLastVersion, payload.updatedAt || 0);
+          else {
+            syncLastVersion = Math.max(syncLastVersion, payload.updatedAt || 0);
+            // Première synchro des cartes sur ce téléphone : pousser le snapshot
+            // (qui contient désormais les cartes) si le distant n'en a pas encore.
+            if (!localStorage.getItem('courses_cards_synced') && !Array.isArray(payload.data.loyaltyCards)) scheduleSyncPush();
+            else if (!localStorage.getItem('courses_cards_synced')) {
+              const merged = mergeLoyaltyCards(loyaltyCards, payload.data.loyaltyCards);
+              loyaltyCards = merged.cards;
+              localStorage.setItem('courses_cards', JSON.stringify(loyaltyCards));
+              localStorage.setItem('courses_cards_synced', '1');
+              renderCards();
+              if (merged.addedLocal) scheduleSyncPush();
+            }
+          }
           setSyncStatus('☁️ Liste partagée connectée');
         } else {
           await pushSyncNow();
@@ -611,13 +676,14 @@
       if (code.length < 6) { show('⚠️ Choisis un code d\'au moins 6 caractères.'); return; }
       show('☁️ Connexion…');
       const previousCode = syncCode;
+      if (code !== previousCode) localStorage.removeItem('courses_cards_synced');
       syncCode = code;
       syncRowId = await syncRowIdForCode(code);
       try {
         const row = await fetchSyncRow();
         const payload = row && row.payload;
         if (payload && payload.data && payload.deviceId !== syncDeviceId) {
-          if (!confirm('Une liste partagée existe déjà avec ce code.\n\nElle remplacera les produits, la liste, les rayons, les tickets et l\'historique de ce téléphone (tes cartes de fidélité sont conservées). Continuer ?')) {
+          if (!confirm('Une liste partagée existe déjà avec ce code.\n\nElle remplacera les produits, la liste, les rayons, les tickets et l\'historique de ce téléphone. Tes cartes de fidélité rejoindront le foyer partagé sans être perdues : celles de ce téléphone et celles déjà partagées seront réunies. Continuer ?')) {
             syncCode = previousCode;
             syncRowId = previousCode ? await syncRowIdForCode(previousCode) : '';
             show('Activation annulée.');
@@ -646,6 +712,7 @@
       syncRowId = '';
       syncDirty = false;
       localStorage.removeItem('courses_sync_code');
+      localStorage.removeItem('courses_cards_synced');
       clearInterval(syncPollTimer);
       setSyncStatus('☁️ Synchronisation non configurée — appuie sur Foyer pour partager la liste');
       closeSyncModal();
