@@ -48,7 +48,7 @@
       <span id="syncStatus" class="text-xs text-gray-300">☁️ Synchronisation non configurée</span>
       <button onclick="openSyncModal()" class="text-xs bg-gray-700 hover:bg-gray-600 text-white px-2.5 py-1.5 rounded-lg shrink-0">👨‍👩‍👧 Foyer</button>
     </div>
-    <p class="text-[10px] text-gray-500 text-right mt-1">Version du 02/01/2027 - 13h47</p>
+    <p class="text-[10px] text-gray-500 text-right mt-1">Version du 02/01/2027 - 13h57</p>
   </div>
 
   <!-- Main Content -->
@@ -59,6 +59,10 @@
         🎤 Dicter ma liste
       </button>
       <p class="text-[11px] text-gray-500 text-center">Ex : « deux lait, un pain, trois coca et un Schweppes » — appuie à nouveau pour arrêter.</p>
+      <button id="receiptPhotoBtn" onclick="openReceiptPhotoModal()" class="w-full bg-gray-800 hover:bg-gray-700 border border-emerald-700 text-white font-semibold py-3 rounded-2xl text-base">
+        📷 Ticket de caisse en photo
+      </button>
+      <p class="text-[11px] text-gray-500 text-center">Photographie ton ticket : les produits et prix sont relus avec toi avant d'être enregistrés.</p>
       <div id="voiceListResult" class="hidden bg-gray-800 border border-gray-700 rounded-2xl p-3 text-sm space-y-1.5"></div>
       <div id="iosDictation" class="hidden bg-gray-800 border border-emerald-700 rounded-2xl p-3 space-y-2">
         <p class="text-sm text-gray-200">🎤 Appuie dans le champ, puis sur le micro du clavier, et dis tes produits avec les quantités. Exemple : « deux lait », puis « trois coca ».</p>
@@ -341,6 +345,45 @@
         <button onclick="closeCardDisplay()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-sm">
           Fermer
         </button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Modal Ticket de caisse en photo -->
+  <div id="receiptPhotoModal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-gray-800 w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto border border-gray-700">
+      <div class="flex justify-between items-center">
+        <h2 class="text-lg font-bold">📷 Ticket de caisse</h2>
+        <button onclick="closeReceiptPhotoModal()" class="text-gray-400 text-xl">&times;</button>
+      </div>
+      <p class="text-xs text-gray-400">Prends le ticket bien à plat, en pleine lumière. La lecture se fait sur ton téléphone et peut prendre un moment la première fois. Tu reliras chaque ligne avant tout enregistrement : rien n'est appliqué sans ta validation, et ta liste en cours n'est pas touchée.</p>
+      <div class="flex gap-2">
+        <label class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl font-medium text-sm text-center cursor-pointer">
+          📷 Prendre la photo
+          <input id="receiptPhotoCapture" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleReceiptPhoto(event)">
+        </label>
+        <label class="flex-1 bg-gray-700 hover:bg-gray-600 text-white py-3 rounded-xl font-medium text-sm text-center cursor-pointer">
+          🖼️ Choisir une photo
+          <input id="receiptPhotoFile" type="file" accept="image/*" class="hidden" onchange="handleReceiptPhoto(event)">
+        </label>
+      </div>
+      <div id="receiptPhotoStatus" class="hidden text-sm text-gray-200 space-y-2">
+        <div id="receiptPhotoStatusText"></div>
+        <div class="w-full bg-gray-900 rounded-full h-2 overflow-hidden"><div id="receiptPhotoProgress" class="bg-emerald-500 h-2 rounded-full" style="width:0%"></div></div>
+      </div>
+      <div id="receiptPhotoReview" class="hidden space-y-3">
+        <div>
+          <label class="text-xs text-gray-400">Magasin (optionnel)</label>
+          <select id="receiptPhotoStore" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white"></select>
+        </div>
+        <p class="text-xs text-gray-400">Corrige le nom, la quantité ou le prix si besoin, et décoche les lignes à ne pas enregistrer. « Retrouvé » met à jour le prix du produit existant ; « À créer » ajoute le produit dans l'onglet Produits.</p>
+        <div id="receiptPhotoLines" class="space-y-2"></div>
+        <button onclick="addReceiptPhotoLine()" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-2 rounded-lg">+ Ajouter une ligne</button>
+        <div class="flex gap-2 pt-1">
+          <button onclick="closeReceiptPhotoModal()" class="bg-gray-700 px-4 py-2.5 rounded-xl text-sm">Annuler</button>
+          <button onclick="applyReceiptPhoto()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-medium">Valider et enregistrer</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2349,6 +2392,253 @@
 
     function closeReceiptModal() {
       document.getElementById('receiptModal').classList.add('hidden');
+    }
+
+
+    // --- TICKET DE CAISSE EN PHOTO (OCR dans le navigateur) ---
+    let receiptPhotoLines = [];
+    let receiptOcrLoading = null;
+
+    const RECEIPT_IGNORE = ['total', 'sous total', 'tva', 'montant ht', 'montant ttc', 'net a payer', 'a payer', 'reste a payer',
+      'carte bancaire', 'paiement', 'especes', 'monnaie', 'rendu', 'remise', 'reduction', 'fidelite', 'points',
+      'merci', 'bienvenue', 'siret', 'ticket', 'caisse', 'articles', 'quantite', 'prix unitaire', 'cb ', 'visa', 'mastercard',
+      'sans contact', 'autorisation', 'transaction', 'date', 'heure', 'vendeur', 'client', 'bonjour', 'a bientot'];
+
+    // Analyse le texte lu sur un ticket : [{name, qty, unitPrice}]
+    function parseReceiptText(text) {
+      const items = [];
+      const priceRe = /(-?\d{1,4})\s*[.,]\s*(\d{2})\b/g;
+      for (const rawLine of String(text || '').split(/\r?\n/)) {
+        let line = rawLine.replace(/\s+/g, ' ').trim();
+        if (!line) continue;
+        const norm = normalizeSearchText(line);
+        if (!norm || RECEIPT_IGNORE.some(k => norm === k.trim() || norm.startsWith(k.trim() + ' ') || norm.includes(' ' + k.trim() + ' '))) continue;
+        if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/.test(line) || /^\d{1,2}:\d{2}/.test(line)) continue;
+        // Poids/volume au début de l'analyse, sinon « 0,512 kg » serait pris pour un prix
+        line = line.replace(/\b\d+\s*[.,]\s*\d+\s*(kg|g|gr|l|cl|ml)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+
+        const prices = [];
+        let m;
+        priceRe.lastIndex = 0;
+        while ((m = priceRe.exec(line)) !== null) {
+          prices.push({ value: parseFloat(m[1] + '.' + m[2]), index: m.index, end: m.index + m[0].length });
+        }
+        if (!prices.length) continue;
+        if (prices.some(pr => pr.value <= 0)) continue; // remises / lignes négatives
+
+        let qty = 1;
+        let unitPrice = null;
+        // Formes « 2 x 1,50 », « 2x1,50 », « 2 X 1.50 3,00 »
+        const qm = line.match(/(\d{1,3})\s*[xX×]\s*(\d{1,4})\s*[.,]\s*(\d{2})/);
+        if (qm) {
+          qty = parseInt(qm[1], 10);
+          unitPrice = parseFloat(qm[2] + '.' + qm[3]);
+          line = line.replace(qm[0], ' ');
+        } else {
+          const xm = line.match(/\b[xX×]\s*(\d{1,3})\b/);
+          if (xm) { qty = parseInt(xm[1], 10); line = line.replace(xm[0], ' '); }
+        }
+        if (!qty || qty < 1 || qty > 999) qty = 1;
+
+        // Recalcule les prix restants après retrait de la forme quantité
+        const restPrices = [];
+        priceRe.lastIndex = 0;
+        while ((m = priceRe.exec(line)) !== null) restPrices.push(parseFloat(m[1] + '.' + m[2]));
+        if (unitPrice === null) {
+          if (!restPrices.length) continue;
+          unitPrice = restPrices[restPrices.length - 1] / qty;
+        }
+        if (!(unitPrice > 0) || unitPrice > 1000) continue;
+
+        // Nom : on retire prix, codes-barres longs, poids et symboles
+        let name = line
+          .replace(/-?\d{1,4}\s*[.,]\s*\d{2}\s*(€|eur)?/gi, ' ')
+          .replace(/\b\d{5,}\b/g, ' ')
+          .replace(/\b\d+\s*[.,]\s*\d+\s*(kg|g|gr|l|cl|ml)\b/gi, ' ')
+          .replace(/[€*_=+|\\/:;<>#@~^°]+/g, ' ')
+          .replace(/\s+[A-Z]\s*$/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+        // Quantité en tête sans prix unitaire explicite : « 2 LAIT ... » seulement si le reste a des lettres
+        const lead = name.match(/^(\d{1,2})\s+([A-Za-zÀ-ÿ].*)$/);
+        if (lead && !qm) { /* on garde le nom tel quel : le chiffre peut faire partie du produit (ex. 6x1.5L) */ }
+        if (!/[A-Za-zÀ-ÿ]{2,}/.test(name)) continue;
+        if (normalizeSearchText(name).length < 2) continue;
+        name = name.charAt(0).toUpperCase() + name.slice(1);
+
+        const existing = items.find(i => normalizeSearchText(i.name) === normalizeSearchText(name) && Math.abs(i.unitPrice - unitPrice) < 0.005);
+        if (existing) existing.qty += qty;
+        else items.push({ name, qty, unitPrice: Math.round(unitPrice * 100) / 100 });
+      }
+      return items;
+    }
+
+    function matchReceiptProduct(name) {
+      return findProductForVoice(name);
+    }
+
+    function setReceiptPhotoStatus(text, pct) {
+      const box = document.getElementById('receiptPhotoStatus');
+      box.classList.remove('hidden');
+      document.getElementById('receiptPhotoStatusText').textContent = text;
+      document.getElementById('receiptPhotoProgress').style.width = (pct || 0) + '%';
+    }
+
+    function openReceiptPhotoModal() {
+      const storeNames = [...new Set(loyaltyCards.map(c => c.name).filter(Boolean))];
+      document.getElementById('receiptPhotoStore').innerHTML =
+        `<option value="">Non précisé</option>` +
+        storeNames.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+      document.getElementById('receiptPhotoModal').classList.remove('hidden');
+    }
+
+    function closeReceiptPhotoModal() {
+      document.getElementById('receiptPhotoModal').classList.add('hidden');
+    }
+
+    function loadTesseract() {
+      if (window.Tesseract) return Promise.resolve();
+      if (receiptOcrLoading) return receiptOcrLoading;
+      receiptOcrLoading = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        script.onload = () => resolve();
+        script.onerror = () => { receiptOcrLoading = null; reject(new Error('chargement')); };
+        document.head.appendChild(script);
+      });
+      return receiptOcrLoading;
+    }
+
+    // Réduit la photo et la passe en niveaux de gris contrastés pour aider la lecture
+    function prepareReceiptImage(file) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const scale = Math.min(1, 1800 / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.filter = 'grayscale(1) contrast(1.25)';
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            resolve(canvas);
+          } catch (e) { URL.revokeObjectURL(url); resolve(file); }
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+        img.src = url;
+      });
+    }
+
+    async function handleReceiptPhoto(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      document.getElementById('receiptPhotoReview').classList.add('hidden');
+      try {
+        setReceiptPhotoStatus('⏳ Préparation de la lecture… (la première fois, ça peut prendre un moment)', 5);
+        await loadTesseract();
+        const image = await prepareReceiptImage(file);
+        const result = await window.Tesseract.recognize(image, 'fra', {
+          logger: (msg) => {
+            if (msg && msg.status === 'recognizing text') {
+              setReceiptPhotoStatus(`🔎 Lecture du ticket… ${Math.round((msg.progress || 0) * 100)} %`, 10 + (msg.progress || 0) * 90);
+            } else if (msg && msg.status) {
+              setReceiptPhotoStatus('⏳ Préparation de la lecture…', 8);
+            }
+          }
+        });
+        const items = parseReceiptText(result && result.data ? result.data.text : '');
+        if (!items.length) {
+          setReceiptPhotoStatus('⚠️ Je n\'ai reconnu aucun produit avec un prix sur cette photo. Réessaie avec le ticket bien à plat, en pleine lumière, ou ajoute les lignes à la main ci-dessous.', 0);
+          receiptPhotoLines = [];
+          renderReceiptPhotoReview();
+          return;
+        }
+        setReceiptPhotoStatus(`✅ ${items.length} ligne${items.length > 1 ? 's' : ''} lue${items.length > 1 ? 's' : ''} — relis et corrige avant de valider.`, 100);
+        receiptPhotoLines = items.map(i => ({ ...i, include: true }));
+        renderReceiptPhotoReview();
+      } catch (e) {
+        setReceiptPhotoStatus('⚠️ La lecture du ticket a échoué. Vérifie ta connexion (la lecture a besoin d\'internet la première fois) puis réessaie, ou ajoute les lignes à la main ci-dessous.', 0);
+        receiptPhotoLines = receiptPhotoLines || [];
+        renderReceiptPhotoReview();
+      }
+    }
+
+    function receiptLineMatchLabel(line) {
+      const product = matchReceiptProduct(line.name);
+      return product
+        ? `✅ Retrouvé : ${product.name}${typeof product.price === 'number' ? ` (prix actuel ${formatEuro(product.price)})` : ''} — prix mis à jour`
+        : '➕ À créer dans l\'onglet Produits';
+    }
+
+    function renderReceiptPhotoReview() {
+      const box = document.getElementById('receiptPhotoLines');
+      box.innerHTML = receiptPhotoLines.map((line, i) => `
+        <div class="bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 space-y-1.5">
+          <div class="flex items-center gap-2">
+            <input type="checkbox" ${line.include ? 'checked' : ''} onchange="receiptPhotoLines[${i}].include = this.checked" class="w-5 h-5 accent-emerald-500 shrink-0" aria-label="Inclure cette ligne">
+            <input type="text" value="${escapeHtml(line.name)}" oninput="receiptPhotoLines[${i}].name = this.value" onchange="refreshReceiptLineMatch(${i})"
+              class="flex-1 min-w-0 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm" aria-label="Nom du produit">
+          </div>
+          <div class="flex items-center gap-2 pl-7">
+            <label class="text-[11px] text-gray-400">Qté</label>
+            <input type="number" min="1" step="1" inputmode="numeric" value="${line.qty}" onchange="receiptPhotoLines[${i}].qty = Math.max(1, parseInt(this.value, 10) || 1)"
+              class="w-16 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm text-right" aria-label="Quantité">
+            <label class="text-[11px] text-gray-400">Prix €</label>
+            <input type="number" min="0" step="0.01" inputmode="decimal" value="${line.unitPrice}" onchange="receiptPhotoLines[${i}].unitPrice = parseFloat(String(this.value).replace(',', '.')) || 0"
+              class="w-24 bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-white text-sm text-right" aria-label="Prix unitaire en euros">
+          </div>
+          <div id="receipt-line-match-${i}" class="text-[11px] text-emerald-300 pl-7">${escapeHtml(receiptLineMatchLabel(line))}</div>
+        </div>`).join('') ||
+        '<p class="text-xs text-gray-400">Aucune ligne pour l\'instant.</p>';
+      document.getElementById('receiptPhotoReview').classList.remove('hidden');
+    }
+
+    function refreshReceiptLineMatch(i) {
+      const el = document.getElementById('receipt-line-match-' + i);
+      if (el && receiptPhotoLines[i]) el.textContent = receiptLineMatchLabel(receiptPhotoLines[i]);
+    }
+
+    function addReceiptPhotoLine() {
+      receiptPhotoLines.push({ name: '', qty: 1, unitPrice: 0, include: true });
+      renderReceiptPhotoReview();
+    }
+
+    function applyReceiptPhoto() {
+      const valid = receiptPhotoLines.filter(l => l.include && l.name.trim() && l.unitPrice > 0);
+      if (!valid.length) { alert('Aucune ligne à enregistrer : vérifie les noms, les prix et les cases cochées.'); return; }
+      const linesData = valid.map((line, i) => {
+        let product = matchReceiptProduct(line.name.trim());
+        if (!product) {
+          product = {
+            id: 'p' + Date.now() + '_' + i,
+            name: line.name.trim(),
+            alias: '',
+            price: line.unitPrice,
+            pack: '',
+            aisleId: '',
+            barcode: '',
+            icon: '🛍️',
+            photo: null
+          };
+          products.push(product);
+        }
+        return { product, qty: Math.max(1, line.qty || 1), unitPrice: line.unitPrice };
+      });
+      const store = document.getElementById('receiptPhotoStore').value;
+      const receipt = buildReceipt(linesData, store, new Date().toISOString(), priceHistory);
+      recordPriceHistory(receipt, priceHistory);
+      receipts.unshift(receipt);
+      // Le prix du ticket devient le prix du catalogue ; la liste en cours n'est pas touchée
+      linesData.forEach(({ product, unitPrice }) => { product.price = unitPrice; });
+      saveData();
+      closeReceiptPhotoModal();
+      renderList();
+      renderCatalog();
+      renderHistory();
+      showReceipt(receipt.id);
     }
 
     function buildReceiptText(receipt) {
